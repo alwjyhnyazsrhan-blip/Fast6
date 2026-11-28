@@ -256,6 +256,7 @@ class MainActivity : AppCompatActivity() {
                         getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                             .edit()
                             .putBoolean("is_vip_licensed", true)
+                            .putBoolean("helper_active", true)
                             .putBoolean("auto_accept", true)
                             .commit()
                         LocateGoAccessibilityService.syncFromPreferences(this@MainActivity)
@@ -394,8 +395,10 @@ class MainActivity : AppCompatActivity() {
     fun syncStateToWeb() {
         lifecycleScope.launch {
             delay(300)
+            val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
             val isLicensed = isVipLicensed()
-            val isRunning = LocationTrackingService.isServiceRunning && isLicensed
+            val helperActive = prefs.getBoolean("helper_active", prefs.getBoolean("auto_accept", false))
+            val isRunning = isLicensed && (LocationTrackingService.isServiceRunning || helperActive)
             val isOverlay = FloatingOverlayService.isOverlayShowing && isLicensed
             val isAccessibility = isAccessibilityServiceEnabled()
             val lat = LocationTrackingService.currentLatitude ?: 0.0
@@ -531,8 +534,10 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("is_vip_licensed", false)
+                .putBoolean("helper_active", false)
                 .putBoolean("auto_accept", false)
                 .apply()
+            LocateGoAccessibilityService.syncFromPreferences(this)
         } catch (e: Exception) {}
 
         // 5. مزامنة الحالة اللحظية للواجهة

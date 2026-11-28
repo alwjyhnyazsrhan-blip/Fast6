@@ -129,26 +129,38 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     activity.killAllBackgroundServicesAndNotifications()
                     return@runOnUiThread
                 }
-                prefs.edit().putBoolean("auto_accept", true).commit()
+                prefs.edit()
+                    .putBoolean("helper_active", true)
+                    .putBoolean("auto_accept", true)
+                    .commit()
                 LocateGoAccessibilityService.syncFromPreferences(activity)
                 activity.startLocationService()
-                Toast.makeText(activity, "⚡ تم تفعيل أداة التتبع والمراقبة بنجاح", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "⚡ تم تفعيل أداة المساعد والقبول التلقائي بنجاح", Toast.LENGTH_SHORT).show()
             } else {
-                activity.killAllBackgroundServicesAndNotifications()
+                prefs.edit()
+                    .putBoolean("helper_active", false)
+                    .putBoolean("auto_accept", false)
+                    .commit()
+                activity.stopLocationService()
                 LocateGoAccessibilityService.syncFromPreferences(activity)
-                Toast.makeText(activity, "🛑 تم إيقاف وقتل كافة الخدمات وإزالة الإشعارات", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "🛑 تم إيقاف المساعد مؤقتاً", Toast.LENGTH_SHORT).show()
             }
             activity.syncStateToWeb()
         }
     }
 
     /**
-     * إنهاء وقتل كافة الخدمات الخلفية (Foreground Services / Notification) فوراً
+     * إنهاء وقتل كافة الخدمات الخلفية (Foreground Services / Notification) فوراً عند الخروج أو إلغاء الترخيص
      */
     @JavascriptInterface
     fun killAllServices(): Boolean {
         activity.runOnUiThread {
+            prefs.edit()
+                .putBoolean("helper_active", false)
+                .putBoolean("auto_accept", false)
+                .commit()
             activity.killAllBackgroundServicesAndNotifications()
+            LocateGoAccessibilityService.syncFromPreferences(activity)
             Toast.makeText(activity, "🛑 تم إنهاء وقتل كافة الخدمات وإزالة الإشعارات فوراً", Toast.LENGTH_SHORT).show()
         }
         return true
@@ -174,7 +186,8 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
     fun getAndroidStatusJson(): String {
         val hasOverlay = Settings.canDrawOverlays(activity)
         val isLicensed = isVipLicensed()
-        val isTrackingRunning = LocationTrackingService.isServiceRunning && isLicensed
+        val helperActive = prefs.getBoolean("helper_active", prefs.getBoolean("auto_accept", false))
+        val isTrackingRunning = isLicensed && (LocationTrackingService.isServiceRunning || helperActive)
         val isOverlayShowing = FloatingOverlayService.isOverlayShowing && isLicensed
         val isAccessibility = activity.isAccessibilityServiceEnabled()
         val lat = LocationTrackingService.currentLatitude

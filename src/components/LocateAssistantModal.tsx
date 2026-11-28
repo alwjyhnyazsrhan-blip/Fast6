@@ -60,6 +60,14 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
     onUpdateSettings({ orderCardLanguage: selectedLang });
   };
 
+  const handleToggleAutoAccept = () => {
+    const nextActive = !isAutoAcceptActive;
+    onUpdateSettings({ autoAccept: nextActive });
+    if (nextActive !== status.isRunning) {
+      onTogglePower();
+    }
+  };
+
   const handleSaveSettings = () => {
     onUpdateSettings({
       maxPickupDistanceKm: currentPickupKm,
@@ -68,7 +76,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       tapIntervalMs: currentTapInterval,
       enableCustomInterval: isCustomIntervalEnabled,
       orderCardLanguage: currentCardLang,
-      autoAccept: settings.autoAccept,
+      autoAccept: isAutoAcceptActive || settings.autoAccept,
     });
     // Show green toast
     setSaveToast(true);
@@ -180,19 +188,19 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
 
           {/* Toggle Switch */}
           <button
-            onClick={onTogglePower}
+            onClick={handleToggleAutoAccept}
             type="button"
             className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
-              settings.autoAccept && status.isRunning
+              isAutoAcceptActive
                 ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
                 : 'bg-slate-700'
             }`}
             role="switch"
-            aria-checked={settings.autoAccept && status.isRunning}
+            aria-checked={isAutoAcceptActive}
           >
             <span
               className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
-                settings.autoAccept && status.isRunning ? 'translate-x-0' : '-translate-x-6'
+                isAutoAcceptActive ? 'translate-x-0' : '-translate-x-6'
               }`}
             />
           </button>

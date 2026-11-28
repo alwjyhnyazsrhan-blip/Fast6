@@ -220,6 +220,9 @@ export default function App() {
         if (typeof bridge.saveSettings === 'function') {
           bridge.saveSettings(JSON.stringify(settings));
         }
+        if (hasValidLicense && status.isRunning && typeof bridge.setTrackingActive === 'function') {
+          bridge.setTrackingActive(true);
+        }
       } catch {}
     }
   }, []);
@@ -819,12 +822,18 @@ export default function App() {
       isMonitoringScreen: nextRunning,
     }));
 
+    const nextSettings = { ...settings, autoAccept: nextRunning };
+    setSettings(nextSettings);
+    try {
+      localStorage.setItem('locatego_settings', JSON.stringify(nextSettings));
+    } catch {}
+
     // If running in Android App, notify native layer & sync latest distance limits
     const bridge = getNativeBridge();
     if (bridge) {
       try {
-        if (nextRunning && typeof bridge.saveSettings === 'function') {
-          bridge.saveSettings(JSON.stringify({ ...settings, autoAccept: true }));
+        if (typeof bridge.saveSettings === 'function') {
+          bridge.saveSettings(JSON.stringify(nextSettings));
         }
       } catch {}
       bridge.setTrackingActive(nextRunning);
