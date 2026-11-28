@@ -32,7 +32,8 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("soundAlerts", prefs.getBoolean("sound_alerts", true))
             put("minPayoutSar", prefs.getFloat("min_payout_sar", 0.0f).toDouble())
             put("vibrationFeedback", prefs.getBoolean("vibration_feedback", false))
-            put("swipeSpeedMs", prefs.getInt("swipe_speed_ms", 10))
+            val rawSpeed = prefs.getInt("swipe_speed_ms", 90)
+            put("swipeSpeedMs", if (rawSpeed < 50) 90 else rawSpeed)
             put("tapIntervalMs", prefs.getInt("tap_interval_ms", 10))
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
@@ -68,7 +69,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 editor.putBoolean("vibration_feedback", json.getBoolean("vibrationFeedback"))
             }
             if (json.has("swipeSpeedMs")) {
-                editor.putInt("swipe_speed_ms", json.getInt("swipeSpeedMs").coerceIn(10, 500))
+                editor.putInt("swipe_speed_ms", json.getInt("swipeSpeedMs").coerceIn(50, 500))
             }
             if (json.has("tapIntervalMs")) {
                 editor.putInt("tap_interval_ms", json.getInt("tapIntervalMs").coerceIn(5, 1000))
@@ -204,9 +205,16 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 activity.startActivity(intent)
-                Toast.makeText(activity, "يرجى تفعيل Locate Go في قائمة الخدمات المثبتة", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "يرجى تفعيل Locate Go من الخدمات المثبتة (وعند ظهور 'إعداد مقيد' اسمح به من معلومات التطبيق)", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
-                Toast.makeText(activity, "تعذر فتح إعدادات إمكانية الوصول: ${e.message}", Toast.LENGTH_LONG).show()
+                try {
+                    val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    activity.startActivity(fallback)
+                } catch (_: Exception) {
+                    Toast.makeText(activity, "تعذر فتح إعدادات إمكانية الوصول: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

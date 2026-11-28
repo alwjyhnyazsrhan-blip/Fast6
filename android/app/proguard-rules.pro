@@ -4,20 +4,13 @@
 # =======================================================================
 
 # -----------------------------------------------------------------------
-# 1. AGGRESSIVE COMPACTION & OBFUSCATION
+# 1. SAFE COMPACTION & OBFUSCATION (Compatible with all OEMs & Android 7-15+)
 # -----------------------------------------------------------------------
--optimizationpasses 5
--allowaccessmodification
--overloadaggressively
--repackageclasses ''
--flattenpackagehierarchy ''
-
-# Renames all source files in stack traces to hide original filenames
+-optimizationpasses 3
 -renamesourcefileattribute "SecureShield"
 
-# Strip all debugging tables, local variable names, line numbers and metadata
-# Only retain essential runtime annotations (e.g., JavascriptInterface)
--keepattributes *Annotation*,Signature,Exceptions
+# Retain essential runtime annotations (e.g., JavascriptInterface, InnerClasses)
+-keepattributes *Annotation*,Signature,Exceptions,InnerClasses
 -dontskipnonpubliclibraryclasses
 -dontskipnonpubliclibraryclassmembers
 

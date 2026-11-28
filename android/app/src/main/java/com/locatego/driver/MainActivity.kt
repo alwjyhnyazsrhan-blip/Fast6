@@ -113,12 +113,19 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(ContextCompat.getColor(context, R.color.background_dark))
         }
 
-        webView = WebView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(ContextCompat.getColor(context, R.color.background_dark))
+        try {
+            webView = WebView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(ContextCompat.getColor(context, R.color.background_dark))
+            }
+        } catch (e: Exception) {
+            Log.e("MainActivity", "WebView initialization failed on this device: ${e.message}")
+            Toast.makeText(this, "يرجى تحديث أو تفعيل Android System WebView من متجر جوجل بلاي", Toast.LENGTH_LONG).show()
+            finish()
+            return
         }
 
         progressBar = ProgressBar(this).apply {
@@ -135,23 +142,25 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(progressBar)
         setContentView(rootLayout)
 
-        // إعدادات الـ WebView المتقدمة لتشغيل واجهة React الحديثة بكامل قدراتها
-        webView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            allowFileAccess = true
-            allowContentAccess = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            setSupportZoom(false)
-            builtInZoomControls = false
-            displayZoomControls = false
-            cacheMode = WebSettings.LOAD_DEFAULT
-            mediaPlaybackRequiresUserGesture = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            userAgentString = "${userAgentString} LocateGoDriverApp/1.0.0"
-        }
+        // إعدادات الـ WebView المتقدمة لتشغيل واجهة React الحديثة بكامل قدراتها على جميع الأجهزة
+        try {
+            webView.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                allowFileAccess = true
+                allowContentAccess = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                userAgentString = "${userAgentString} LocateGoDriverApp/1.0.0"
+            }
+        } catch (_: Exception) {}
 
         // ربط الجسر البرمجي بين Kotlin والـ Web
         webView.addJavascriptInterface(bridge, "LocateGoNative")
@@ -337,6 +346,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                // حماية الأجهزة ذات الذاكرة المحدودة (2GB/3GB RAM) من الشاشة السوداء عند إعادة تشغيل محرك WebView
+                runOnUiThread {
+                    try {
+                        view?.reload()
+                    } catch (_: Exception) {}
+                }
+                return true
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -400,16 +419,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * فحص هل خدمة إمكانية الوصول (Accessibility Service) مفعلة على مستوى نظام أندرويد
+     * فحص هل خدمة إمكانية الوصول (Accessibility Service) مفعلة عبر AccessibilityManager وإعدادات النظام (متوافق مع جميع الشركات)
      */
     fun isAccessibilityServiceEnabled(): Boolean {
         try {
+            val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
+            if (am != null) {
+                val enabledList = am.getEnabledAccessibilityServiceList(
+                    android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+                )
+                val targetCls = LocateGoAccessibilityService::class.java.name
+                val foundInManager = enabledList.any { info ->
+                    val si = info.resolveInfo?.serviceInfo
+                    si != null && si.packageName == packageName &&
+                        (si.name == targetCls || si.name.endsWith("LocateGoAccessibilityService"))
+                }
+                if (foundInManager) return true
+            }
+
             val enabledServices = Settings.Secure.getString(
                 contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            val serviceName = LocateGoAccessibilityService::class.java.simpleName
-            return enabledServices.contains(packageName) && enabledServices.contains(serviceName)
+            val fullComponent = android.content.ComponentName(this, LocateGoAccessibilityService::class.java).flattenToString()
+            val shortComponent = android.content.ComponentName(this, LocateGoAccessibilityService::class.java).flattenToShortString()
+            return enabledServices.contains(fullComponent, ignoreCase = true) ||
+                enabledServices.contains(shortComponent, ignoreCase = true) ||
+                (enabledServices.contains(packageName) && enabledServices.contains(LocateGoAccessibilityService::class.java.simpleName))
         } catch (e: Exception) {
             return false
         }
@@ -433,13 +469,22 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val intent = Intent(this, LocationTrackingService::class.java).apply {
-            action = LocationTrackingService.ACTION_START
+        if (!hasLocationPermissions()) {
+            checkAndRequestPermissions()
+            return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+
+        try {
+            val intent = Intent(this, LocationTrackingService::class.java).apply {
+                action = LocationTrackingService.ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (e: Exception) {
+            Log.w("MainActivity", "تعذر بدء خدمة الموقع على هذا الجهاز: ${e.message}")
         }
     }
 
@@ -496,15 +541,35 @@ class MainActivity : AppCompatActivity() {
 
     fun requestIgnoreBatteryOptimizations() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:$packageName")
+            try {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm == null || !pm.isIgnoringBatteryOptimizations(packageName)) {
+                    try {
+                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                        startActivity(intent)
+                        return
+                    } catch (_: Exception) {}
+
+                    try {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        Toast.makeText(this, "يرجى اختيار Locate Go وتفعيل عدم تقييد البطارية", Toast.LENGTH_LONG).show()
+                        return
+                    } catch (_: Exception) {}
+
+                    try {
+                        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                        startActivity(appDetails)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "افتح إعدادات الهاتف > التطبيقات > Locate Go > البطارية واختر غير مقيد", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    Toast.makeText(this, "التطبيق مستثنى بالفعل من توفير الطاقة!", Toast.LENGTH_SHORT).show()
                 }
-                startActivity(intent)
-            } else {
-                Toast.makeText(this, "التطبيق مستثنى بالفعل من توفير الطاقة!", Toast.LENGTH_SHORT).show()
-            }
+            } catch (_: Exception) {}
         }
     }
 

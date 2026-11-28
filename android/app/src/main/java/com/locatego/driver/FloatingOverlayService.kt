@@ -106,7 +106,9 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = initialX + (event.rawX - initialTouchX).toInt()
                     params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    windowManager?.updateViewLayout(container, params)
+                    try {
+                        windowManager?.updateViewLayout(container, params)
+                    } catch (_: Exception) {}
                     true
                 }
                 else -> false
@@ -114,15 +116,24 @@ class FloatingOverlayService : Service() {
         }
 
         floatingView = container
-        windowManager?.addView(floatingView, params)
-        isOverlayShowing = true
+        try {
+            windowManager?.addView(floatingView, params)
+            isOverlayShowing = true
+        } catch (_: Exception) {
+            floatingView = null
+            isOverlayShowing = false
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        floatingView?.let {
-            windowManager?.removeView(it)
-        }
+        try {
+            floatingView?.let {
+                windowManager?.removeView(it)
+            }
+        } catch (_: Exception) {}
+        floatingView = null
         isOverlayShowing = false
     }
 }

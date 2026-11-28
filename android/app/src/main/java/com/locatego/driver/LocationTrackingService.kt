@@ -9,27 +9,35 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.*
 import kotlinx.coroutines.*
 import kotlin.math.*
 
 /**
  * LocationTrackingService
- * خدمة خلفية دائمة (Foreground Service) تعمل بأولوية عالية لتتبع موقع المندوب الحي بدقة GPS عالية،
- * وحساب المسافة الجغرافية الفورية عبر معادلة Haversine للتأكد من أن المتجر يقع ضمن نطاق الـ 2 كم المطلوب.
+ * خدمة خلفية دائمة (Foreground Service) متوافقة مع جميع أجهزة أندرويد (7.0 إلى 15+)
+ * وتدعم العمل سواءً بتوفر خدمات جوجل (GMS) أو عبر GPS النظام الأصيل (هواوي / أونور / الأجهزة بدون GMS).
  */
 class LocationTrackingService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private lateinit var fusedLocationClient: FusedLocationProviderClient
-    private lateinit var locationCallback: LocationCallback
+    private var fusedLocationClient: FusedLocationProviderClient? = null
+    private var locationCallback: LocationCallback? = null
+    private var systemLocationManager: LocationManager? = null
+    private var nativeLocationListener: LocationListener? = null
     private lateinit var renderApiClient: RenderApiClient
 
     companion object {
@@ -87,14 +95,29 @@ class LocationTrackingService : Service() {
             return
         }
         renderApiClient = RenderApiClient(this)
-        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
-        createNotificationChannel()
-
-        locationCallback = object : LocationCallback() {
-            override fun onLocationResult(result: LocationResult) {
-                val location = result.lastLocation ?: return
-                onNewLocation(location)
+        systemLocationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        try {
+            if (isGooglePlayServicesAvailable()) {
+                fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+                locationCallback = object : LocationCallback() {
+                    override fun onLocationResult(result: LocationResult) {
+                        val location = result.lastLocation ?: return
+                        onNewLocation(location)
+                    }
+                }
             }
+        } catch (e: Exception) {
+            Log.w("LocationService", "GMS FusedLocation unavailable, using native LocationManager: ${e.message}")
+            fusedLocationClient = null
+        }
+        createNotificationChannel()
+    }
+
+    private fun isGooglePlayServicesAvailable(): Boolean {
+        return try {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -114,7 +137,27 @@ class LocationTrackingService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForeground(NOTIFICATION_ID, buildForegroundNotification("جاري تتبع الموقع في نطاق 2 كم..."))
+                if (!hasLocationPermission()) {
+                    Log.w("LocationService", "⚠️ Location permission not yet granted — deferring Foreground Location Service safely.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                val fgStarted = try {
+                    val notification = buildForegroundNotification("جاري تتبع الموقع النشط...")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                    true
+                } catch (e: Exception) {
+                    Log.w("LocationService", "⚠️ Could not elevate foreground service on this device: ${e.message}")
+                    false
+                }
+                if (!fgStarted) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startTracking()
                 isServiceRunning = true
             }
@@ -129,18 +172,62 @@ class LocationTrackingService : Service() {
             return
         }
 
-        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 4000)
-            .setMinUpdateIntervalMillis(2000)
-            .setMinUpdateDistanceMeters(5.0f)
-            .build()
+        val client = fusedLocationClient
+        val callback = locationCallback
+        if (client != null && callback != null && isGooglePlayServicesAvailable()) {
+            try {
+                val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 4000)
+                    .setMinUpdateIntervalMillis(2000)
+                    .setMinUpdateDistanceMeters(5.0f)
+                    .build()
 
-        fusedLocationClient.requestLocationUpdates(
-            locationRequest,
-            locationCallback,
-            Looper.getMainLooper()
-        )
+                client.requestLocationUpdates(
+                    locationRequest,
+                    callback,
+                    Looper.getMainLooper()
+                ).addOnFailureListener {
+                    startNativeLocationFallback()
+                }
+                Log.i("LocationService", "High-accuracy GMS Courier Tracking started.")
+                return
+            } catch (e: Exception) {
+                Log.w("LocationService", "GMS location request failed, switching to native LocationManager: ${e.message}")
+            }
+        }
 
-        Log.i("LocationService", "High-accuracy GPS Courier Tracking started.")
+        startNativeLocationFallback()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startNativeLocationFallback() {
+        val lm = systemLocationManager ?: return
+        if (!hasLocationPermission()) return
+
+        if (nativeLocationListener == null) {
+            nativeLocationListener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    onNewLocation(location)
+                }
+
+                @Deprecated("Deprecated in Android API 29")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+        }
+
+        val listener = nativeLocationListener ?: return
+        try {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 4000L, 5f, listener, Looper.getMainLooper())
+            }
+        } catch (_: Exception) {}
+        try {
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 10f, listener, Looper.getMainLooper())
+            }
+        } catch (_: Exception) {}
+        Log.i("LocationService", "Native Android LocationManager Courier Tracking started (No-GMS Compatible).")
     }
 
     private fun onNewLocation(location: Location) {
@@ -149,10 +236,11 @@ class LocationTrackingService : Service() {
 
         Log.d("LocationService", "GPS Update: (${location.latitude}, ${location.longitude}) Accuracy: ${location.accuracy}m")
 
-        // تحديث شريط الإشعارات
-        val notification = buildForegroundNotification("الموقع نشط • نطاق التصفية: 2.0 كم")
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, notification)
+        try {
+            val notification = buildForegroundNotification("الموقع نشط • مساعد لوكيت يعمل")
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            manager?.notify(NOTIFICATION_ID, notification)
+        } catch (_: Exception) {}
 
         // مزامنة الموقع مع خادم Render في الخلفية
         serviceScope.launch {
@@ -162,8 +250,19 @@ class LocationTrackingService : Service() {
 
     private fun stopTracking() {
         try {
-            fusedLocationClient.removeLocationUpdates(locationCallback)
-        } catch (e: Exception) {}
+            val client = fusedLocationClient
+            val callback = locationCallback
+            if (client != null && callback != null) {
+                client.removeLocationUpdates(callback)
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val listener = nativeLocationListener
+            if (listener != null) {
+                systemLocationManager?.removeUpdates(listener)
+            }
+        } catch (_: Exception) {}
 
         isServiceRunning = false
         currentLatitude = null
@@ -176,22 +275,27 @@ class LocationTrackingService : Service() {
                 @Suppress("DEPRECATION")
                 stopForeground(true)
             }
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
 
         try {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             manager?.cancel(NOTIFICATION_ID)
             manager?.cancelAll()
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
 
         Log.i("LocationService", "Location tracking stopped, foreground stopped, notifications removed.")
     }
 
     private fun hasLocationPermission(): Boolean {
-        return ActivityCompat.checkSelfPermission(
+        val fine = ActivityCompat.checkSelfPermission(
             this,
             android.Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ActivityCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
     }
 
     private fun createNotificationChannel() {
