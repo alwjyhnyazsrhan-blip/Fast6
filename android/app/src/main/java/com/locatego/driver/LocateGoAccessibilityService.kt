@@ -1026,7 +1026,6 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 if (!alreadyLoggedRecently) {
                     skippedLogCache[firstSkip.dedupKey] = now
                     Log.w("LocateGoService", "🚫 ORDER SKIPPED: ${firstSkip.rejectReason}")
-                    notifyDriverRejectedAsync()
                     serviceScope.launch {
                         try {
                             val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(firstSkip.rawTexts, firstSkip.directPayoutHint)
@@ -1130,13 +1129,13 @@ class LocateGoAccessibilityService : AccessibilityService() {
             lineTo(cx, cy)
         }
         val tapGesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 2L))
+            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
             .build()
 
         val watchdog = Runnable {
             isBatchGestureRunning = false
         }
-        mainHandler.postDelayed(watchdog, 75L)
+        mainHandler.postDelayed(watchdog, 85L)
 
         val dispatched = try {
             dispatchGesture(tapGesture, object : GestureResultCallback() {
@@ -1250,7 +1249,12 @@ class LocateGoAccessibilityService : AccessibilityService() {
         }
 
         val retryAttempt = failedSwipeCountCache[card.dedupKey] ?: 0
-        val built = buildFastAcceptGesture(cand.node, cand.isSlider, cand.bounds, flipSwipeDirection = (retryAttempt % 2 == 1))
+        val built = buildFastAcceptGestureWithMeta(
+            node = cand.node,
+            isSlider = cand.isSlider,
+            preBounds = cand.bounds,
+            retryAttempt = retryAttempt
+        )
         if (built == null) {
             failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
             processedOrdersCache.remove(card.dedupKey)
@@ -1258,67 +1262,115 @@ class LocateGoAccessibilityService : AccessibilityService() {
             return
         }
 
-        val (gesture, gestureMs) = built
+        val (gesture, gestureMs, usedPreferRtl) = built
         val watchdog = Runnable {
             if (isBatchGestureRunning) {
                 isBatchGestureRunning = false
             }
         }
-        mainHandler.postDelayed(watchdog, gestureMs + 85L)
+        mainHandler.postDelayed(watchdog, gestureMs + 140L)
 
         val dispatched = try {
             dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     mainHandler.removeCallbacks(watchdog)
-                    failedSwipeBackoffCache.remove(card.dedupKey)
-                    failedSwipeCountCache.remove(card.dedupKey)
-                    notifyDriverAcceptedAsync()
 
-                    serviceScope.launch {
-                        try {
-                            val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
-                            Log.i(
-                                "LocateGoService",
-                                "✅✅ HYPER AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Speed=${gestureMs}ms] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
-                            )
-                            DecisionLogStore.recordDecision(
-                                context = this@LocateGoAccessibilityService,
-                                deviceId = renderClient.deviceId,
-                                appName = resolvedAppName,
-                                storeName = storeName,
-                                customerDistrict = customerDistrict,
-                                pickupDistanceKm = card.evalPickupKm,
-                                deliveryDistanceKm = card.evalDeliveryKm,
-                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                                payoutSar = idAndPayout.second,
-                                status = "accepted",
-                                actionMode = "auto_accepted",
-                                rejectionReason = null,
-                                autoAccepted = true
-                            )
-                            renderClient.evaluateOrder(
-                                appName = resolvedAppName,
-                                storeName = storeName,
-                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                                payoutSar = idAndPayout.second,
-                                orderId = idAndPayout.first,
-                                customerDistrict = customerDistrict,
-                                driverLat = LocationTrackingService.currentLatitude,
-                                driverLng = LocationTrackingService.currentLongitude,
-                                pickupDistanceKm = card.evalPickupKm,
-                                deliveryDistanceKm = card.evalDeliveryKm
-                            )
-                        } catch (_: Exception) {}
-                    }
+                    // التحقق الفعلي بعد 45ms من انتهاء السحبة/النقرة: هل اختفت البطاقة أو تغيرت الشاشة فعلاً؟
+                    mainHandler.postDelayed({
+                        val stillUntouchedOnScreen = try {
+                            val liveBounds = Rect()
+                            val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
+                            if (alive) {
+                                cand.node.getBoundsInScreen(liveBounds)
+                                !liveBounds.isEmpty && kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
+                            } else {
+                                false
+                            }
+                        } catch (_: Exception) {
+                            false
+                        }
 
-                    if (index + 1 < matchingBatch.size) {
-                        mainHandler.postDelayed({
+                        if (stillUntouchedOnScreen) {
+                            // إذا لم تتجاوب البطاقة بعد النقر المباشر، نجرب ACTION_CLICK فوراً
+                            if (!cand.isSlider) {
+                                try {
+                                    var clickNode: AccessibilityNodeInfo? = cand.node
+                                    var depth = 0
+                                    while (clickNode != null && depth < 3) {
+                                        if (clickNode.isClickable && clickNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) break
+                                        clickNode = clickNode.parent
+                                        depth++
+                                    }
+                                } catch (_: Exception) {}
+                            }
+
+                            if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
+                                failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
+                                Log.w("LocateGoService", "⚠️ Swipe/Tap did not clear card yet — instant self-heal retry #${retryAttempt + 1} (RTL=$usedPreferRtl)")
+                                dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
+                                return@postDelayed
+                            }
+
+                            // فشل فعلي بعد المحاولات: لا تصدر صوت قبول ولا تسجل قبولاً وهمياً ولا تقفل 5 ثوانٍ
+                            failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
+                            failedSwipeCountCache.remove(card.dedupKey)
+                            processedOrdersCache.remove(card.dedupKey)
+                            dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
+                            return@postDelayed
+                        }
+
+                        // تم القبول والتأكد من تفاعل البطاقة بنجاح على الشاشة
+                        failedSwipeBackoffCache.remove(card.dedupKey)
+                        failedSwipeCountCache.remove(card.dedupKey)
+                        if (cand.isSlider && packageName.isNotBlank()) {
+                            packageLearnedRtl[packageName] = usedPreferRtl
+                        }
+                        notifyDriverAcceptedAsync()
+
+                        serviceScope.launch {
+                            try {
+                                val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                                Log.i(
+                                    "LocateGoService",
+                                    "✅✅ CONFIRMED AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Speed=${gestureMs}ms | RTL=$usedPreferRtl] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
+                                )
+                                DecisionLogStore.recordDecision(
+                                    context = this@LocateGoAccessibilityService,
+                                    deviceId = renderClient.deviceId,
+                                    appName = resolvedAppName,
+                                    storeName = storeName,
+                                    customerDistrict = customerDistrict,
+                                    pickupDistanceKm = card.evalPickupKm,
+                                    deliveryDistanceKm = card.evalDeliveryKm,
+                                    distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                    payoutSar = idAndPayout.second,
+                                    status = "accepted",
+                                    actionMode = "auto_accepted",
+                                    rejectionReason = null,
+                                    autoAccepted = true
+                                )
+                                renderClient.evaluateOrder(
+                                    appName = resolvedAppName,
+                                    storeName = storeName,
+                                    distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                    payoutSar = idAndPayout.second,
+                                    orderId = idAndPayout.first,
+                                    customerDistrict = customerDistrict,
+                                    driverLat = LocationTrackingService.currentLatitude,
+                                    driverLng = LocationTrackingService.currentLongitude,
+                                    pickupDistanceKm = card.evalPickupKm,
+                                    deliveryDistanceKm = card.evalDeliveryKm
+                                )
+                            } catch (_: Exception) {}
+                        }
+
+                        if (index + 1 < matchingBatch.size) {
                             dispatchInstantAcceptChain(matchingBatch, index + 1, true, packageName, resolvedAppName)
-                        }, 2L)
-                    } else {
-                        isBatchGestureRunning = false
-                        startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
-                    }
+                        } else {
+                            isBatchGestureRunning = false
+                            startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
+                        }
+                    }, 45L)
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1655,6 +1707,9 @@ class LocateGoAccessibilityService : AccessibilityService() {
         var rightThumbRect: Rect? = null
         var leftThumbRect: Rect? = null
 
+        val minThumbHeight = (containerBounds.height() * 0.42f).toInt().coerceAtLeast(dpPx(18f).toInt())
+        val minThumbWidth = dpPx(20f).toInt().coerceAtLeast(18)
+
         fun inspectChildren(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 4) return
             val count = n.childCount
@@ -1662,18 +1717,26 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 val child = n.getChild(i) ?: continue
                 if (!child.isVisibleToUser) continue
                 val cls = child.className?.toString()?.lowercase() ?: ""
-                val hasText = !child.text.isNullOrBlank()
+                val vid = child.viewIdResourceName?.lowercase() ?: ""
+                val childText = child.text?.toString()?.trim() ?: ""
+                val isArrowText = childText in setOf(">", ">>", "›", "❯", "→", "<", "<<", "‹", "❮", "←")
+                val hasBlockingText = childText.isNotEmpty() && !isArrowText
                 val cb = Rect()
                 child.getBoundsInScreen(cb)
-                val onSameSliderRow = cb.centerY() in minY..maxY && cb.height() <= maxThumbHeight
-                val isIconOrThumb = !hasText && (
+                val onSameSliderRow = cb.centerY() in minY..maxY && cb.height() in minThumbHeight..maxThumbHeight
+                val isIconOrThumb = !hasBlockingText && (
+                    isArrowText ||
                     cls.contains("image") ||
                     cls.contains("thumb") ||
                     cls.contains("icon") ||
                     cls.contains("circle") ||
-                    child.childCount == 0
+                    cls.contains("card") ||
+                    cls.contains("button") ||
+                    vid.contains("thumb") ||
+                    vid.contains("handle") ||
+                    vid.contains("knob")
                 )
-                if (!cb.isEmpty && onSameSliderRow && isIconOrThumb && cb.width() in 18..maxThumbSize) {
+                if (!cb.isEmpty && onSameSliderRow && isIconOrThumb && cb.width() in minThumbWidth..maxThumbSize) {
                     if (cb.centerX() > centerX + 35 && rightThumbRect == null) {
                         rightThumbRect = Rect(cb)
                     } else if (cb.centerX() < centerX - 35 && leftThumbRect == null) {
@@ -1710,15 +1773,30 @@ class LocateGoAccessibilityService : AccessibilityService() {
         } ?: false
     }
 
-    /**
-     * بناء إيماءة السحب/النقر بشكل فوري متزامن مع القفل الدقيق على المقبض وتجاوز نهاية المسار لمنع فشل السحب
-     */
     private fun buildFastAcceptGesture(
         node: AccessibilityNodeInfo?,
         isSlider: Boolean,
         preBounds: Rect? = null,
         flipSwipeDirection: Boolean = false
     ): Pair<GestureDescription, Long>? {
+        val res = buildFastAcceptGestureWithMeta(
+            node = node,
+            isSlider = isSlider,
+            preBounds = preBounds,
+            retryAttempt = if (flipSwipeDirection) 1 else 0
+        ) ?: return null
+        return res.first to res.second
+    }
+
+    /**
+     * بناء إيماءة السحب/النقر الحقيقية المتوافقة مع جميع الشاشات (60/90/120Hz) مع القفل الدقيق على المقبض ومنع السحب خارج الحدود
+     */
+    private fun buildFastAcceptGestureWithMeta(
+        node: AccessibilityNodeInfo?,
+        isSlider: Boolean,
+        preBounds: Rect? = null,
+        retryAttempt: Int = 0
+    ): Triple<GestureDescription, Long, Boolean>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         if (node == null) return null
 
@@ -1742,24 +1820,24 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
         val initialHeight = bounds.height().coerceAtLeast(dpPx(14f).toInt())
         val maxControlHeight = if (isSlider) {
-            (screenHeight * 0.105f).toInt().coerceIn(dpPx(54f).toInt(), dpPx(96f).toInt())
+            (screenHeight * 0.11f).toInt().coerceIn(dpPx(56f).toInt(), dpPx(104f).toInt())
         } else {
             (initialHeight * 2.1f).toInt().coerceIn(dpPx(48f).toInt(), dpPx(92f).toInt())
         }
-        val maxVerticalShift = dpPx(24f).toInt()
+        val maxVerticalShift = dpPx(28f).toInt()
 
         var targetContainer: AccessibilityNodeInfo = node
         if (!isSlider || bounds.width() < screenWidth * 0.78f) {
             var pNode: AccessibilityNodeInfo? = node.parent
             var climbDepth = 0
-            while (pNode != null && climbDepth < 4) {
+            while (pNode != null && climbDepth < 5) {
                 val pBounds = Rect()
                 pNode.getBoundsInScreen(pBounds)
                 val verticalShift = kotlin.math.abs(pBounds.centerY() - bounds.centerY())
                 if (pBounds.width() >= bounds.width() &&
                     pBounds.height() in initialHeight..maxControlHeight &&
                     verticalShift < maxVerticalShift &&
-                    pBounds.height() < (screenHeight * 0.115f) &&
+                    pBounds.height() < (screenHeight * 0.12f) &&
                     !containsForbiddenControl(pNode)
                 ) {
                     bounds.set(pBounds)
@@ -1779,41 +1857,41 @@ class LocateGoAccessibilityService : AccessibilityService() {
         val cx = bounds.centerX().toFloat().coerceIn(2f, screenWidth - 2f)
         var cy = bounds.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
 
-        // زر قبول مباشر: نقرة خاطفة واحدة (2ms)
+        // زر قبول مباشر: نقرة خاطفة متوافقة مع كافة الشاشات (14ms)
         if (!isSlider) {
             val tapPath = Path().apply {
                 moveTo(cx, cy)
                 lineTo(cx, cy)
             }
             val tapGesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 2L))
+                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
                 .build()
-            return tapGesture to 2L
+            return Triple(tapGesture, 14L, false)
         }
 
-        // شريط السحب: مسار كامل يبدأ من مركز المقبض الفعلي ويتجاوز النهاية لضمان القبول 100% من أول سحبة
+        // شريط السحب: مسار كامل يطابق أبعاد شريط لوكيت من الدائرة الخضراء (5.5%) إلى الحافة اليمنى (93.5%)
         val trackLeft = if (bounds.width() < screenWidth * 0.72f) {
-            (screenWidth * 0.05f)
+            (screenWidth * 0.055f)
         } else {
             bounds.left.toFloat()
         }
         val trackRight = if (bounds.width() < screenWidth * 0.72f) {
-            (screenWidth * 0.95f)
+            (screenWidth * 0.935f)
         } else {
             bounds.right.toFloat()
         }
 
-        val effectiveHeight = bounds.height().toFloat().coerceIn(dpPx(34f), dpPx(82f))
-        val thumbCenterInset = (effectiveHeight * 0.48f).coerceIn(dpPx(12f), dpPx(34f))
-        val overshootPx = dpPx(10f).coerceIn(6f, 36f)
+        val effectiveHeight = bounds.height().toFloat().coerceIn(dpPx(34f), dpPx(84f))
+        val thumbCenterInset = (effectiveHeight * 0.50f).coerceIn(dpPx(14f), dpPx(36f))
+        val endInset = dpPx(2f).coerceIn(2f, 8f)
         val edgeMargin = dpPx(2f).coerceIn(2f, 10f)
 
         if (trackRight <= trackLeft + dpPx(24f)) {
             val tapPath = Path().apply { moveTo(cx, cy); lineTo(cx, cy) }
             val tapGesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 2L))
+                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
                 .build()
-            return tapGesture to 2L
+            return Triple(tapGesture, 14L, false)
         }
 
         val isLocateApp = currentPkg.contains("locat")
@@ -1829,38 +1907,42 @@ class LocateGoAccessibilityService : AccessibilityService() {
             } ?: (null to null)
         }
 
-        if (detectedThumbOnRight != null && currentForegroundPackage.isNotBlank()) {
-            packageLearnedRtl[currentForegroundPackage] = detectedThumbOnRight
-        }
-
         var preferRtl = when {
             detectedThumbOnRight != null -> detectedThumbOnRight
             learnedRtl != null -> learnedRtl
             isLocateApp -> false
             else -> (liveOrderCardLanguage == "ar")
         }
-        if (flipSwipeDirection && detectedThumbOnRight == null) {
+        // عند إعادة المحاولة الفورية: نعكس الاتجاه إذا لم يكن موضع المقبض معروفاً، أو نعطي هامش بداية أعمق
+        if (retryAttempt == 1 && detectedThumbOnRight == null) {
+            preferRtl = !preferRtl
+        } else if (retryAttempt >= 2) {
             preferRtl = !preferRtl
         }
 
-        val startX = if (detectedThumbRect != null) {
+        val retryStartShift = if (retryAttempt >= 1) dpPx(10f) else 0f
+        val startX = if (detectedThumbRect != null && retryAttempt == 0) {
             cy = detectedThumbRect.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
             detectedThumbRect.centerX().toFloat().coerceIn(edgeMargin, screenWidth - edgeMargin)
         } else if (preferRtl) {
-            (trackRight - thumbCenterInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
+            (trackRight - thumbCenterInset - retryStartShift).coerceIn(edgeMargin, screenWidth - edgeMargin)
         } else {
-            (trackLeft + thumbCenterInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
+            (trackLeft + thumbCenterInset + retryStartShift).coerceIn(edgeMargin, screenWidth - edgeMargin)
         }
 
         val endX = if (preferRtl) {
-            (trackLeft - overshootPx).coerceIn(edgeMargin, screenWidth - edgeMargin)
+            (trackLeft + endInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
         } else {
-            (trackRight + overshootPx).coerceIn(edgeMargin, screenWidth - edgeMargin)
+            (trackRight - endInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
         }
 
-        // معايرة التردد تلقائياً: 3.55 إطارات تضمن التقاط نقطة النهاية 100% قبل ACTION_UP على كل الشاشات (60ms @ 60Hz, 39ms @ 90Hz, 30ms @ 120Hz)
+        // معايرة فائقة السرعة: ~80-92ms تضمن إتمام السحب بالكامل 100% من أول مرة دون ارتداد على جميع الشاشات
         val frameMs = 1000f / cachedDisplayRefreshHz
-        val strokeDurationMs = (frameMs * 3.55f).toLong().coerceIn(30L, 60L)
+        val strokeDurationMs = if (retryAttempt > 0) {
+            118L
+        } else {
+            (frameMs * 5.2f).toLong().coerceIn(80L, 95L)
+        }
 
         val swipePath = Path().apply {
             moveTo(startX, cy)
@@ -1872,9 +1954,9 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
         Log.i(
             "LocateGoService",
-            "⚡ Hyper Sync Swipe (${strokeDurationMs}ms @ ${cachedDisplayRefreshHz}Hz): RTL=$preferRtl | ThumbLock=${detectedThumbRect != null} | X=$startX->$endX | Y=$cy"
+            "⚡ Hyper Sync Swipe (${strokeDurationMs}ms @ ${cachedDisplayRefreshHz}Hz | retry=$retryAttempt): RTL=$preferRtl | ThumbLock=${detectedThumbRect != null} | X=$startX->$endX | Y=$cy"
         )
-        return swipeGesture to strokeDurationMs
+        return Triple(swipeGesture, strokeDurationMs, preferRtl)
     }
 
     private suspend fun performAcceptSuspended(
@@ -1885,7 +1967,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
     ): Boolean {
         if (isFollowUpInBatch) delay(2L)
         val built = buildFastAcceptGesture(node, isSlider, preBounds) ?: return false
-        return dispatchGestureAwaitingCompletion(built.first, built.second + 60L)
+        return dispatchGestureAwaitingCompletion(built.first, built.second + 80L)
     }
 
     private suspend fun executeFallbackAccept(root: AccessibilityNodeInfo): Boolean {
@@ -1973,7 +2055,15 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 !trimmed.contains("طلب", true) &&
                 !trimmed.contains("رفض", true) &&
                 !trimmed.contains("تجاهل", true) &&
-                !trimmed.contains("استلام", true)
+                !trimmed.contains("استلام", true) &&
+                !trimmed.contains("payment", true) &&
+                !trimmed.equals("card", true) &&
+                !trimmed.equals("cash", true) &&
+                !trimmed.contains("مدفوعة", true) &&
+                !trimmed.contains("اونلاين", true) &&
+                !trimmed.contains("موقعك", true) &&
+                !trimmed.equals("المتجر", true) &&
+                !trimmed.equals("reject", true)
             ) {
                 return trimmed
             }
