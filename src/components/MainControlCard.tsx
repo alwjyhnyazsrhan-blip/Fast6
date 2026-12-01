@@ -343,15 +343,15 @@ export const MainControlCard: React.FC<MainControlCardProps> = ({
           <div className="p-3.5 bg-[#090d16] rounded-xl border border-indigo-500/30 text-center">
             <h4 className="text-xs font-bold text-slate-200 mb-1">سرعة السحب</h4>
             <div className="text-lg font-mono font-extrabold text-cyan-400 my-0.5">
-              {settings.swipeSpeedMs && settings.swipeSpeedMs >= 50 ? settings.swipeSpeedMs : 90} ms
+              {settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55} ms
             </div>
             <div className="grid grid-cols-4 gap-1 my-1.5">
-              {[50, 70, 80, 90, 105, 120, 150, 200].map((preset) => (
+              {[25, 35, 45, 55, 70, 80, 90, 120].map((preset) => (
                 <button
                   key={preset}
                   onClick={() => onUpdateSettings({ swipeSpeedMs: preset })}
                   className={`py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                    (settings.swipeSpeedMs && settings.swipeSpeedMs >= 50 ? settings.swipeSpeedMs : 90) === preset
+                    (settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55) === preset
                       ? 'bg-cyan-500 text-slate-950 font-bold shadow-sm'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
                   }`}
@@ -361,7 +361,7 @@ export const MainControlCard: React.FC<MainControlCardProps> = ({
               ))}
             </div>
             <p className="text-[10px] text-slate-400">
-              90ms (متوازن ومضمون لكل الأجهزة) | 50 – 200ms – سحب حقيقي كامل مع تثبيت نهائي
+              55ms (خاطف ومستقر) | 25 – 120ms – سحبة واحدة فورية للشاشة الأولى فقط
             </p>
           </div>
 

@@ -32,8 +32,8 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("soundAlerts", prefs.getBoolean("sound_alerts", true))
             put("minPayoutSar", prefs.getFloat("min_payout_sar", 0.0f).toDouble())
             put("vibrationFeedback", prefs.getBoolean("vibration_feedback", false))
-            val rawSpeed = prefs.getInt("swipe_speed_ms", 90)
-            put("swipeSpeedMs", if (rawSpeed < 50) 90 else rawSpeed)
+            val rawSpeed = prefs.getInt("swipe_speed_ms", 55)
+            put("swipeSpeedMs", if (rawSpeed < 25) 55 else rawSpeed)
             put("tapIntervalMs", prefs.getInt("tap_interval_ms", 10))
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
@@ -69,7 +69,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 editor.putBoolean("vibration_feedback", json.getBoolean("vibrationFeedback"))
             }
             if (json.has("swipeSpeedMs")) {
-                editor.putInt("swipe_speed_ms", json.getInt("swipeSpeedMs").coerceIn(50, 500))
+                editor.putInt("swipe_speed_ms", json.getInt("swipeSpeedMs").coerceIn(25, 500))
             }
             if (json.has("tapIntervalMs")) {
                 editor.putInt("tap_interval_ms", json.getInt("tapIntervalMs").coerceIn(5, 1000))

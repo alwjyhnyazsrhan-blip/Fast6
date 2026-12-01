@@ -32,7 +32,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
   const isAutoAcceptActive = settings.autoAccept && status.isRunning;
   const currentPickupKm = settings.maxPickupDistanceKm ?? 1.5;
   const currentDeliveryKm = settings.maxDistanceKm ?? 3.0;
-  const currentSwipeSpeed = settings.swipeSpeedMs && settings.swipeSpeedMs >= 50 ? settings.swipeSpeedMs : 90;
+  const currentSwipeSpeed = settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55;
   const currentTapInterval = settings.tapIntervalMs ?? 10;
   const isCustomIntervalEnabled = settings.enableCustomInterval ?? false;
   const currentCardLang = settings.orderCardLanguage ?? lang;
@@ -317,7 +317,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
         <div className="px-2 my-1.5 dir-ltr">
           <input
             type="range"
-            min={50}
+            min={25}
             max={200}
             step={5}
             value={currentSwipeSpeed}
@@ -328,7 +328,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
 
         {/* Preset Buttons for Quick Selection */}
         <div className="grid grid-cols-4 gap-1.5 my-1.5">
-          {[50, 70, 80, 90, 105, 120, 150, 200].map((preset) => (
+          {[25, 35, 45, 55, 70, 80, 90, 120].map((preset) => (
             <button
               key={preset}
               onClick={() => handleSwipeSpeedChange(preset)}
@@ -344,7 +344,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
         </div>
 
         <p className="text-[10px] text-slate-400 font-medium">
-          90ms (متوازن وموصى به لكل الأجهزة) — {t.fastSwipeDesc}
+          25ms – 120ms (خاطف وفوري للشاشة الأولى فقط) — {t.fastSwipeDesc}
         </p>
       </div>
 
