@@ -135,8 +135,15 @@ class LocateGoAccessibilityService : AccessibilityService() {
             "refresh", "withdraw", "terms", "privacy"
         )
 
+        // إشارات حصرية قاطعة لشاشة «قيد التوصيل» النشطة بعد قبول الطلب (تمنع التفاعل نهائياً حتى لو بقي التبويب السابق في الذاكرة)
+        private val ACTIVE_DELIVERY_LOCK_SIGNALS = listOf(
+            "وقت القبول", "تاريخ الطلب", "وقت الطلب", "message the customer",
+            "رسالة للعميل", "مراسلة العميل", "على وشك الوصول",
+            "acceptance time", "order date", "order time"
+        )
+
         // إشارات قوية حصرية لبقية الشاشات غير شاشة عروض الطلبات (تفاصيل الطلب النشط، المحفظة، السجل، الحساب، الإعدادات، الدعم)
-        private val NON_OFFER_SCREEN_SIGNALS = listOf(
+        private val NON_OFFER_SCREEN_SIGNALS = ACTIVE_DELIVERY_LOCK_SIGNALS + listOf(
             // شاشة الطلب النشط (الشاشة الثانية)
             "وصلت للمطعم", "وصلت للمتجر", "الوصول للمطعم", "الوصول للمتجر", "تأكيد الوصول", "تم الوصول",
             "استلمت الطلب", "تم الاستلام", "تأكيد الاستلام", "بدء التوصيل", "ابدأ التوصيل", "بدء الرحلة",
@@ -487,7 +494,8 @@ class LocateGoAccessibilityService : AccessibilityService() {
         var hasExplicitOrderAcceptPhrase: Boolean = false,
         var hasRejectOfferSignal: Boolean = false,
         var hasOrdersOfferHeaderSignal: Boolean = false,
-        var hasScreenTwoStageSignal: Boolean = false
+        var hasScreenTwoStageSignal: Boolean = false,
+        var hasActiveDeliveryLock: Boolean = false
     )
 
     private data class EvaluatedOrderCard(
@@ -745,6 +753,8 @@ class LocateGoAccessibilityService : AccessibilityService() {
      */
     private fun isVerifiedOrdersOfferScreen(scanResult: FastScanResult): Boolean {
         if (scanResult.acceptCandidates.isEmpty()) return false
+        // قفل قطعي عند ظهور شاشة «قيد التوصيل» النشطة (وقت القبول / تاريخ الطلب / Message the customer)
+        if (scanResult.hasActiveDeliveryLock) return false
 
         // إذا ظهر أي مؤشر قطعي لبقية الشاشات (تفاصيل الطلب النشط، المحفظة، السجل، الحساب، الإعدادات) بدون عبارة عرض طلب صريحة -> تجاهل تام
         if (scanResult.hasScreenTwoStageSignal &&
@@ -851,6 +861,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                     scanResult.hasRejectOfferSignal = altScan.hasRejectOfferSignal
                     scanResult.hasOrdersOfferHeaderSignal = altScan.hasOrdersOfferHeaderSignal
                     scanResult.hasScreenTwoStageSignal = altScan.hasScreenTwoStageSignal
+                    scanResult.hasActiveDeliveryLock = altScan.hasActiveDeliveryLock
                     if (altScan.acceptCandidates.isNotEmpty()) break
                 }
             }
@@ -1275,22 +1286,30 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     mainHandler.removeCallbacks(watchdog)
 
-                    // التحقق الفعلي بعد 45ms من انتهاء السحبة/النقرة: هل اختفت البطاقة أو تغيرت الشاشة فعلاً؟
+                    // التحقق الفعلي بعد 140ms: هل تحول التطبيق لواجهة «قيد التوصيل» أو اختفى الشريط/انزاح عن الشاشة؟
                     mainHandler.postDelayed({
-                        val stillUntouchedOnScreen = try {
-                            val liveBounds = Rect()
-                            val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
-                            if (alive) {
-                                cand.node.getBoundsInScreen(liveBounds)
-                                !liveBounds.isEmpty && kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
-                            } else {
+                        val stageTwoVisible = isStageTwoActiveOnScreen()
+                        val stillUntouchedOnOfferScreen = if (stageTwoVisible) {
+                            false
+                        } else {
+                            try {
+                                val (scrW, _) = getRealScreenSize()
+                                val liveBounds = Rect()
+                                val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
+                                if (alive) {
+                                    cand.node.getBoundsInScreen(liveBounds)
+                                    val onHorizontalScreen = liveBounds.centerX() in (scrW * 0.10f).toInt()..(scrW * 0.90f).toInt()
+                                    val sameVerticalRow = kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
+                                    !liveBounds.isEmpty && onHorizontalScreen && sameVerticalRow
+                                } else {
+                                    false
+                                }
+                            } catch (_: Exception) {
                                 false
                             }
-                        } catch (_: Exception) {
-                            false
                         }
 
-                        if (stillUntouchedOnScreen) {
+                        if (stillUntouchedOnOfferScreen) {
                             // إذا لم تتجاوب البطاقة بعد النقر المباشر، نجرب ACTION_CLICK فوراً
                             if (!cand.isSlider) {
                                 try {
@@ -1306,7 +1325,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
                             if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
                                 failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
-                                Log.w("LocateGoService", "⚠️ Swipe/Tap did not clear card yet — instant self-heal retry #${retryAttempt + 1} (RTL=$usedPreferRtl)")
+                                Log.w("LocateGoService", "⚠️ Swipe/Tap did not transition to active delivery — instant self-heal retry #${retryAttempt + 1} (RTL=$usedPreferRtl)")
                                 dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
                                 return@postDelayed
                             }
@@ -1319,7 +1338,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                             return@postDelayed
                         }
 
-                        // تم القبول والتأكد من تفاعل البطاقة بنجاح على الشاشة
+                        // تم القبول المؤكد (ظهر تبويب قيد التوصيل أو اختفى شريط العرض)
                         failedSwipeBackoffCache.remove(card.dedupKey)
                         failedSwipeCountCache.remove(card.dedupKey)
                         if (cand.isSlider && packageName.isNotBlank()) {
@@ -1332,7 +1351,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                                 val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
                                 Log.i(
                                     "LocateGoService",
-                                    "✅✅ CONFIRMED AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Speed=${gestureMs}ms | RTL=$usedPreferRtl] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
+                                    "✅✅ CONFIRMED AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Stage2=$stageTwoVisible | Speed=${gestureMs}ms | RTL=$usedPreferRtl] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
                                 )
                                 DecisionLogStore.recordDecision(
                                     context = this@LocateGoAccessibilityService,
@@ -1364,13 +1383,13 @@ class LocateGoAccessibilityService : AccessibilityService() {
                             } catch (_: Exception) {}
                         }
 
-                        if (index + 1 < matchingBatch.size) {
+                        if (!stageTwoVisible && index + 1 < matchingBatch.size) {
                             dispatchInstantAcceptChain(matchingBatch, index + 1, true, packageName, resolvedAppName)
                         } else {
                             isBatchGestureRunning = false
                             startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
                         }
-                    }, 45L)
+                    }, 140L)
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1392,6 +1411,21 @@ class LocateGoAccessibilityService : AccessibilityService() {
             processedOrdersCache.remove(card.dedupKey)
             dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
         }
+    }
+
+    private fun isStageTwoActiveOnScreen(): Boolean {
+        val activeRoot = rootInActiveWindow ?: return false
+        val stageTwoKeys = arrayOf(
+            "وقت القبول", "Message the customer", "تاريخ الطلب", "وقت الطلب",
+            "على وشك الوصول", "وصلت للمطعم", "وصلت للمتجر", "تم الاستلام", "بدء التوصيل"
+        )
+        for (key in stageTwoKeys) {
+            val found = try { activeRoot.findAccessibilityNodeInfosByText(key) } catch (_: Exception) { null }
+            if (!found.isNullOrEmpty() && found.any { it.isVisibleToUser }) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun containsAnyDigit(input: String): Boolean {
@@ -1538,6 +1572,10 @@ class LocateGoAccessibilityService : AccessibilityService() {
             } else if (!result.hasOrdersOfferHeaderSignal && OFFER_SCREEN_HEADER_SIGNALS.any { lowerStr.contains(it) }) {
                 result.hasOrdersOfferHeaderSignal = true
             } else if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) }) {
+                result.hasScreenTwoStageSignal = true
+            }
+            if (!result.hasActiveDeliveryLock && ACTIVE_DELIVERY_LOCK_SIGNALS.any { lowerStr.contains(it) }) {
+                result.hasActiveDeliveryLock = true
                 result.hasScreenTwoStageSignal = true
             }
 
