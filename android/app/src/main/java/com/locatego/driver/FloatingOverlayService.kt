@@ -4,47 +4,71 @@ import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.abs
 
 /**
  * FloatingOverlayService
- * نافذة عائمة خفيفة فوق شاشة تطبيقات التوصيل توضح حالة التصفية (2.0 كم) والموقع الحي
+ * نافذة عائمة تفاعلية خفيفة فوق تطبيقات التوصيل:
+ * - زر عائم مصغر يوضح الحالة والمسافات ويمكن سحبه في أي مكان.
+ * - عند الضغط عليه يفتح لوحة التحكم السريعة مباشرة فوق Locate Go (بدء/إيقاف المراقبة، القبول التلقائي،
+ *   الرفض التلقائي، وضع الاختبار، تفعيل قاعدة المسافة، وتعديل مسافة المطعم والعميل لحظياً).
  */
 class FloatingOverlayService : Service() {
 
     private var windowManager: WindowManager? = null
-    private var floatingView: View? = null
+    private var rootContainer: LinearLayout? = null
+    private var collapsedPill: LinearLayout? = null
+    private var expandedPanel: LinearLayout? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var isExpanded = false
+
+    private var pillStatusDot: View? = null
+    private var pillText: TextView? = null
+    private var powerBtn: Button? = null
+    private var autoAcceptSwitch: Switch? = null
+    private var autoRejectSwitch: Switch? = null
+    private var testModeSwitch: Switch? = null
+    private var distanceRuleSwitch: Switch? = null
+    private var pickupInput: EditText? = null
+    private var deliveryInput: EditText? = null
+
+    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     companion object {
+        const val ACTION_STATE_CHANGED = "com.locatego.driver.STATE_CHANGED"
         var isOverlayShowing = false
             private set
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    @SuppressLint("ClickableViewAccessibility")
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    @SuppressLint("ClickableViewAccessibility", "UseSwitchCompatOrMaterialCode")
     override fun onCreate() {
         super.onCreate()
 
         val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
-        val isLicensed = prefs.getBoolean("is_vip_licensed", false)
-        if (!isLicensed) {
-            stopSelf()
-            return
-        }
-
-        if (!Settings.canDrawOverlays(this)) {
+        if (!prefs.getBoolean("is_vip_licensed", false) || !Settings.canDrawOverlays(this)) {
             stopSelf()
             return
         }
@@ -62,78 +86,535 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             layoutType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 30
-            y = 120
+            x = dp(12)
+            y = dp(90)
+        }
+        layoutParams = params
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
-        val container = LinearLayout(this).apply {
+        // ======================================================
+        // 1. الكبسولة العائمة المصغرة (Draggable Floating Pill)
+        // ======================================================
+        val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(32, 18, 32, 18)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60F172A")) // Slate 900 translucent
-                cornerRadius = 32f
-                setStroke(3, Color.parseColor("#10B981")) // Emerald border
+                setColor(Color.parseColor("#EC0F172A"))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(2), Color.parseColor("#10B981"))
             }
         }
 
-        val statusText = TextView(this).apply {
-            text = "⚡ Locate Go: نشط • 2.0 كم"
-            setTextColor(Color.parseColor("#10B981"))
-            textSize = 12f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        val dot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
+                marginEnd = dp(7)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#10B981"))
+            }
         }
-        container.addView(statusText)
+        pillStatusDot = dot
 
-        // إمكانية سحب النافذة العائمة بالإصبع في أي مكان بالشاشة
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
+        val pillLabel = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }
+        pillText = pillLabel
 
-        container.setOnTouchListener { _, event ->
-            when (event.action) {
+        pill.addView(dot)
+        pill.addView(pillLabel)
+        collapsedPill = pill
+
+        // سحب الكبسولة أو النقر عليها لفتح اللوحة السريعة
+        var initX = 0
+        var initY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var moved = false
+        pill.setOnTouchListener { _, ev ->
+            when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
+                    initX = params.x
+                    initY = params.y
+                    touchX = ev.rawX
+                    touchY = ev.rawY
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    try {
-                        windowManager?.updateViewLayout(container, params)
-                    } catch (_: Exception) {}
+                    val dx = (ev.rawX - touchX).toInt()
+                    val dy = (ev.rawY - touchY).toInt()
+                    if (abs(dx) > dp(4) || abs(dy) > dp(4)) moved = true
+                    params.x = initX + dx
+                    params.y = initY + dy
+                    try { windowManager?.updateViewLayout(root, params) } catch (_: Exception) {}
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        toggleExpanded(true)
+                    }
                     true
                 }
                 else -> false
             }
         }
 
-        floatingView = container
+        // ======================================================
+        // 2. لوحة التحكم السريعة المنبثقة فوق تطبيقات التوصيل
+        // ======================================================
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(295), LinearLayout.LayoutParams.WRAP_CONTENT)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F50F172A"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(2), Color.parseColor("#1E293B"))
+            }
+        }
+
+        // Header row
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        val badgeTv = TextView(this).apply {
+            text = "L"
+            gravity = Gravity.CENTER
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#020617"))
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#10B981"))
+            }
+        }
+        val titleTv = TextView(this).apply {
+            text = "تحكم لوكيت السريع"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            gravity = Gravity.CENTER
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+            }
+            setOnClickListener { toggleExpanded(false) }
+        }
+        header.addView(badgeTv)
+        header.addView(titleTv)
+        header.addView(closeBtn)
+        panel.addView(header)
+
+        // Top Start/Stop Monitoring Button
+        val pBtn = Button(this).apply {
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(40)
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener {
+                val cur = prefs.getBoolean("helper_active", false)
+                val next = !cur
+                if (next && !prefs.getBoolean("is_vip_licensed", false)) {
+                    Toast.makeText(this@FloatingOverlayService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                prefs.edit().putBoolean("helper_active", next).apply()
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
+                syncMonitoringService(next)
+                notifyStateChanged()
+                refreshUiFromPrefs()
+            }
+        }
+        powerBtn = pBtn
+        panel.addView(pBtn)
+
+        // Automation Switches Card
+        val autoCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+
+        fun makeSwitchRow(title: String, subtitle: String, onToggle: (Boolean) -> Unit): Pair<LinearLayout, Switch> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val tView = TextView(this).apply {
+                text = title
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            }
+            val sView = TextView(this).apply {
+                text = subtitle
+                textSize = 10f
+                setTextColor(Color.parseColor("#94A3B8"))
+            }
+            textCol.addView(tView)
+            textCol.addView(sView)
+
+            val sw = Switch(this).apply {
+                setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+            }
+            row.addView(textCol)
+            row.addView(sw)
+            return row to sw
+        }
+
+        val (acceptRow, acceptSw) = makeSwitchRow("القبول التلقائي", "قبول الطلب عند استيفاء الشروط") { checked ->
+            prefs.edit().putBoolean("auto_accept", checked).apply()
+            LocateGoAccessibilityService.syncFromPreferences(this)
+            notifyStateChanged()
+            refreshPillDisplay()
+        }
+        autoAcceptSwitch = acceptSw
+
+        val (rejectRow, rejectSw) = makeSwitchRow("الرفض التلقائي", "الضغط على رفض عند تجاوز الحد") { checked ->
+            prefs.edit().putBoolean("auto_reject", checked).apply()
+            LocateGoAccessibilityService.syncFromPreferences(this)
+            notifyStateChanged()
+            refreshPillDisplay()
+        }
+        autoRejectSwitch = rejectSw
+
+        val (testRow, testSw) = makeSwitchRow("وضع الاختبار", "عرض القرار بالسجل فقط بدون نقر") { checked ->
+            prefs.edit().putBoolean("test_mode", checked).apply()
+            LocateGoAccessibilityService.syncFromPreferences(this)
+            notifyStateChanged()
+            refreshPillDisplay()
+        }
+        testModeSwitch = testSw
+
+        autoCard.addView(acceptRow)
+        autoCard.addView(rejectRow)
+        autoCard.addView(testRow)
+        panel.addView(autoCard)
+
+        // Distance Rule Card
+        val distCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+
+        val (distRow, distSw) = makeSwitchRow("تفعيل قاعدة المسافة", "اشتراط مسافة المطعم والعميل معاً") { checked ->
+            prefs.edit().putBoolean("distance_rule_enabled", checked).apply()
+            LocateGoAccessibilityService.syncFromPreferences(this)
+            notifyStateChanged()
+        }
+        distanceRuleSwitch = distSw
+        distCard.addView(distRow)
+
+        fun makeDistanceRow(label: String): Pair<LinearLayout, EditText> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val lbl = TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#E2E8F0"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val input = EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                textSize = 13f
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#22D3EE"))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = LinearLayout.LayoutParams(dp(64), dp(34)).apply { marginEnd = dp(6) }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#0F172A"))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), Color.parseColor("#334155"))
+                }
+            }
+            val minusBtn = Button(this).apply {
+                text = "−"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding(0, 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#334155"))
+                    cornerRadius = dp(8).toFloat()
+                }
+                setOnClickListener {
+                    val cur = input.text.toString().toDoubleOrNull() ?: 1.5
+                    val next = maxOf(0.2, kotlin.math.round((cur - 0.5) * 10.0) / 10.0)
+                    input.setText(String.format(java.util.Locale.US, "%.1f", next))
+                }
+            }
+            val plusBtn = Button(this).apply {
+                text = "+"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding(0, 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(6) }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#334155"))
+                    cornerRadius = dp(8).toFloat()
+                }
+                setOnClickListener {
+                    val cur = input.text.toString().toDoubleOrNull() ?: 1.5
+                    val next = minOf(25.0, kotlin.math.round((cur + 0.5) * 10.0) / 10.0)
+                    input.setText(String.format(java.util.Locale.US, "%.1f", next))
+                }
+            }
+            val unit = TextView(this).apply {
+                text = "كم"
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+            }
+            row.addView(lbl)
+            row.addView(plusBtn)
+            row.addView(input)
+            row.addView(minusBtn)
+            row.addView(unit)
+            return row to input
+        }
+
+        val (pickRow, pickInput) = makeDistanceRow("المسافة إلى المطعم")
+        pickupInput = pickInput
+        val (delivRow, delivInput) = makeDistanceRow("المسافة إلى العميل")
+        deliveryInput = delivInput
+
+        distCard.addView(pickRow)
+        distCard.addView(delivRow)
+        panel.addView(distCard)
+
+        // Bottom Buttons: Save + Reset
+        val footerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val saveBtn = Button(this).apply {
+            text = "حفظ"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#020617"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1.3f).apply { marginEnd = dp(6) }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#10B981"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                val pKm = pickupInput?.text?.toString()?.replace(',', '.')?.toFloatOrNull()?.coerceIn(0.2f, 25f) ?: 1.5f
+                val dKm = deliveryInput?.text?.toString()?.replace(',', '.')?.toFloatOrNull()?.coerceIn(0.5f, 25f) ?: 3.0f
+                prefs.edit()
+                    .putFloat("max_pickup_distance_km", pKm)
+                    .putFloat("max_distance_km", dKm)
+                    .commit()
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
+                notifyStateChanged()
+                Toast.makeText(this@FloatingOverlayService, "تم حفظ الإعدادات بنجاح", Toast.LENGTH_SHORT).show()
+                toggleExpanded(false)
+            }
+        }
+        val resetBtn = Button(this).apply {
+            text = "إعادة الضبط"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#334155"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                prefs.edit()
+                    .putBoolean("auto_accept", true)
+                    .putBoolean("auto_reject", false)
+                    .putBoolean("test_mode", false)
+                    .putBoolean("distance_rule_enabled", true)
+                    .putFloat("max_pickup_distance_km", 1.5f)
+                    .putFloat("max_distance_km", 3.0f)
+                    .commit()
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
+                refreshUiFromPrefs()
+                notifyStateChanged()
+                Toast.makeText(this@FloatingOverlayService, "تمت إعادة الضبط الافتراضي", Toast.LENGTH_SHORT).show()
+            }
+        }
+        footerRow.addView(saveBtn)
+        footerRow.addView(resetBtn)
+        panel.addView(footerRow)
+
+        expandedPanel = panel
+        root.addView(pill)
+        root.addView(panel)
+        rootContainer = root
+
+        refreshUiFromPrefs()
+
+        prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            root.post { refreshUiFromPrefs() }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+
         try {
-            windowManager?.addView(floatingView, params)
+            windowManager?.addView(root, params)
             isOverlayShowing = true
         } catch (_: Exception) {
-            floatingView = null
+            rootContainer = null
             isOverlayShowing = false
             stopSelf()
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
+    private fun toggleExpanded(expand: Boolean) {
+        isExpanded = expand
+        val params = layoutParams ?: return
+        val root = rootContainer ?: return
+
+        if (expand) {
+            refreshUiFromPrefs()
+            collapsedPill?.visibility = View.GONE
+            expandedPanel?.visibility = View.VISIBLE
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            expandedPanel?.visibility = View.GONE
+            collapsedPill?.visibility = View.VISIBLE
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
         try {
-            floatingView?.let {
-                windowManager?.removeView(it)
+            windowManager?.updateViewLayout(root, params)
+        } catch (_: Exception) {}
+    }
+
+    private fun refreshUiFromPrefs() {
+        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        val helperActive = prefs.getBoolean("helper_active", false)
+        val autoAccept = prefs.getBoolean("auto_accept", true)
+        val autoReject = prefs.getBoolean("auto_reject", false)
+        val testMode = prefs.getBoolean("test_mode", false)
+        val distanceEnabled = prefs.getBoolean("distance_rule_enabled", true)
+        val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
+        val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
+
+        powerBtn?.apply {
+            text = if (helperActive) "■ إيقاف المراقبة" else "▶ بدء المراقبة"
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (helperActive) "#E11D48" else "#10B981"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setTextColor(Color.parseColor(if (helperActive) "#FFFFFF" else "#020617"))
+        }
+
+        autoAcceptSwitch?.isChecked = autoAccept
+        autoRejectSwitch?.isChecked = autoReject
+        testModeSwitch?.isChecked = testMode
+        distanceRuleSwitch?.isChecked = distanceEnabled
+        pickupInput?.setText(String.format(java.util.Locale.US, "%.1f", pickupKm))
+        deliveryInput?.setText(String.format(java.util.Locale.US, "%.1f", deliveryKm))
+
+        refreshPillDisplay()
+    }
+
+    private fun refreshPillDisplay() {
+        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        val helperActive = prefs.getBoolean("helper_active", false)
+        val testMode = prefs.getBoolean("test_mode", false)
+        val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
+        val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
+
+        val dotColor = when {
+            !helperActive -> "#F43F5E"
+            testMode -> "#F59E0B"
+            else -> "#10B981"
+        }
+        (pillStatusDot?.background as? GradientDrawable)?.setColor(Color.parseColor(dotColor))
+        (collapsedPill?.background as? GradientDrawable)?.setStroke(dp(2), Color.parseColor(dotColor))
+
+        val stateWord = when {
+            !helperActive -> "متوقف"
+            testMode -> "اختبار"
+            else -> "نشط"
+        }
+        pillText?.text = String.format(java.util.Locale.US, "⚡ %s • %.1f | %.1f كم", stateWord, pickupKm, deliveryKm)
+    }
+
+    private fun syncMonitoringService(active: Boolean) {
+        try {
+            val intent = Intent(this, LocationTrackingService::class.java).apply {
+                action = if (active) LocationTrackingService.ACTION_START else LocationTrackingService.ACTION_STOP
+            }
+            if (active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
             }
         } catch (_: Exception) {}
-        floatingView = null
+    }
+
+    private fun notifyStateChanged() {
+        try {
+            sendBroadcast(Intent(ACTION_STATE_CHANGED).apply { setPackage(packageName) })
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        prefsListener?.let {
+            try {
+                getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+                    .unregisterOnSharedPreferenceChangeListener(it)
+            } catch (_: Exception) {}
+        }
+        try {
+            rootContainer?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {}
+        rootContainer = null
         isOverlayShowing = false
     }
 }

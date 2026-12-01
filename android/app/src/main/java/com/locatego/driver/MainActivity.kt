@@ -42,6 +42,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bridge: LocateGoNativeBridge
     private lateinit var renderClient: RenderApiClient
 
+    private val nativeEventsReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                DecisionLogStore.ACTION_DECISION_LOGGED -> {
+                    val jsonStr = intent.getStringExtra(DecisionLogStore.EXTRA_DECISION_JSON) ?: return
+                    runOnUiThread {
+                        if (::webView.isInitialized) {
+                            webView.evaluateJavascript("window.onLocateGoDecisionLogged && window.onLocateGoDecisionLogged($jsonStr);", null)
+                        }
+                    }
+                }
+                FloatingOverlayService.ACTION_STATE_CHANGED -> {
+                    syncStateToWeb()
+                }
+            }
+        }
+    }
+
     private val requestLocationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -91,6 +109,23 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+
+        try {
+            val filter = android.content.IntentFilter().apply {
+                addAction(DecisionLogStore.ACTION_DECISION_LOGGED)
+                addAction(FloatingOverlayService.ACTION_STATE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(nativeEventsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(nativeEventsReceiver, filter)
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(nativeEventsReceiver) } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -403,6 +438,12 @@ class MainActivity : AppCompatActivity() {
             val isAccessibility = isAccessibilityServiceEnabled()
             val lat = LocationTrackingService.currentLatitude ?: 0.0
             val lng = LocationTrackingService.currentLongitude ?: 0.0
+            val autoAccept = prefs.getBoolean("auto_accept", true)
+            val autoReject = prefs.getBoolean("auto_reject", false)
+            val testMode = prefs.getBoolean("test_mode", false)
+            val distanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
+            val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
+            val deliveryKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
 
             val jsCode = """
                 if (window.onLocateGoNativeSync) {
@@ -413,7 +454,13 @@ class MainActivity : AppCompatActivity() {
                         isOverlayShowing: $isOverlay,
                         isAccessibilityEnabled: $isAccessibility,
                         lat: $lat,
-                        lng: $lng
+                        lng: $lng,
+                        autoAccept: $autoAccept,
+                        autoReject: $autoReject,
+                        testMode: $testMode,
+                        distanceRuleEnabled: $distanceRuleEnabled,
+                        maxPickupDistanceKm: $pickupKm,
+                        maxDistanceKm: $deliveryKm
                     });
                 }
             """.trimIndent()

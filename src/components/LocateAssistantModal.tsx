@@ -29,12 +29,12 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
   const t = translations[lang];
   const [saveToast, setSaveToast] = useState<boolean>(false);
 
-  const isAutoAcceptActive = settings.autoAccept && status.isRunning;
+  const isAutoAcceptActive = settings.autoAccept;
+  const isAutoRejectActive = settings.autoReject ?? false;
+  const isTestModeActive = settings.testMode ?? false;
+  const isDistanceRuleEnabled = settings.distanceRuleEnabled ?? true;
   const currentPickupKm = settings.maxPickupDistanceKm ?? 1.5;
   const currentDeliveryKm = settings.maxDistanceKm ?? 3.0;
-  const currentSwipeSpeed = settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55;
-  const currentTapInterval = settings.tapIntervalMs ?? 10;
-  const isCustomIntervalEnabled = settings.enableCustomInterval ?? false;
   const currentCardLang = settings.orderCardLanguage ?? lang;
 
   const handleAdjustPickup = (delta: number) => {
@@ -47,43 +47,39 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
     onUpdateSettings({ maxDistanceKm: next });
   };
 
-  const handleSwipeSpeedChange = (speed: number) => {
-    onUpdateSettings({ swipeSpeedMs: speed });
-  };
-
-  const handleTapIntervalChange = (val: number) => {
-    const clamped = Math.max(5, Math.min(1000, val));
-    onUpdateSettings({ tapIntervalMs: clamped });
-  };
-
   const handleCardLangChange = (selectedLang: 'ar' | 'en') => {
     onUpdateSettings({ orderCardLanguage: selectedLang });
   };
 
-  const handleToggleAutoAccept = () => {
-    const nextActive = !isAutoAcceptActive;
-    onUpdateSettings({ autoAccept: nextActive });
-    if (nextActive !== status.isRunning) {
-      onTogglePower();
-    }
+  const handleResetDefaults = () => {
+    onUpdateSettings({
+      autoAccept: true,
+      autoReject: false,
+      testMode: false,
+      distanceRuleEnabled: true,
+      maxPickupDistanceKm: 1.5,
+      maxDistanceKm: 3.0,
+      swipeSpeedMs: 25,
+    });
   };
 
   const handleSaveSettings = () => {
     onUpdateSettings({
       maxPickupDistanceKm: currentPickupKm,
       maxDistanceKm: currentDeliveryKm,
-      swipeSpeedMs: currentSwipeSpeed,
-      tapIntervalMs: currentTapInterval,
-      enableCustomInterval: isCustomIntervalEnabled,
+      autoAccept: isAutoAcceptActive,
+      autoReject: isAutoRejectActive,
+      testMode: isTestModeActive,
+      distanceRuleEnabled: isDistanceRuleEnabled,
       orderCardLanguage: currentCardLang,
-      autoAccept: isAutoAcceptActive || settings.autoAccept,
+      swipeSpeedMs: 25,
     });
     // Show green toast
     setSaveToast(true);
     setTimeout(() => {
       setSaveToast(false);
       if (onClose) onClose();
-    }, 1200);
+    }, 1000);
   };
 
   return (
@@ -163,44 +159,135 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
           </div>
         </div>
 
-        {/* STATUS SUB-HEADER */}
-        <div className="text-center pt-0.5">
+        {/* STATUS SUB-HEADER & QUICK MONITORING TOGGLE */}
+        <div className="flex items-center justify-between pt-1 gap-2">
           <p
             className={`text-xs font-bold tracking-wide transition-colors ${
-              isAutoAcceptActive
-                ? 'text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)]'
-                : 'text-amber-400/90'
+              status.isRunning
+                ? isTestModeActive
+                  ? 'text-amber-400'
+                  : 'text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)]'
+                : 'text-rose-400/90'
             }`}
           >
-            {isAutoAcceptActive ? t.autoAcceptActive : t.autoAcceptStopped}
+            {status.isRunning
+              ? (isTestModeActive ? (lang === 'ar' ? '🧪 وضع الاختبار نشط (رصد بدون نقر)' : '🧪 Test Mode Active') : t.autoAcceptActive)
+              : t.autoAcceptStopped}
           </p>
+          <button
+            type="button"
+            onClick={onTogglePower}
+            className={`px-3 py-1 rounded-xl text-[11px] font-black transition-all cursor-pointer ${
+              status.isRunning
+                ? 'bg-rose-600/90 hover:bg-rose-500 text-white'
+                : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+            }`}
+          >
+            {status.isRunning ? (lang === 'ar' ? 'إيقاف المراقبة' : 'Stop') : (lang === 'ar' ? 'بدء المراقبة' : 'Start')}
+          </button>
         </div>
       </div>
 
       {/* SCROLLABLE BODY: Contains all the settings cards smoothly */}
       <div className="flex-1 overflow-y-auto overscroll-contain p-4 py-3 space-y-3 custom-scrollbar">
-        {/* SECTION 1: القبول التلقائي (Card with Toggle Switch) */}
-        <div className="bg-[#1b2548]/85 hover:bg-[#1f2b54] transition-all rounded-2xl p-3.5 border border-indigo-500/20 shadow-sm flex items-center justify-between">
-          <div className="text-right">
-            <h3 className="text-sm font-bold text-white mb-0.5">{t.autoAcceptToggleTitle}</h3>
-            <p className="text-[11px] text-slate-300/80">{t.autoAcceptToggleDesc}</p>
+        {/* SECTION 1: الأتمتة (Auto Accept, Auto Reject, Test Mode) */}
+        <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 border border-indigo-500/20 shadow-sm space-y-3">
+          {/* 1A: القبول التلقائي */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-right">
+              <h3 className="text-sm font-bold text-white">{t.autoAcceptToggleTitle}</h3>
+              <p className="text-[11px] text-slate-300/80">{t.autoAcceptToggleDesc}</p>
+            </div>
+            <button
+              onClick={() => onUpdateSettings({ autoAccept: !isAutoAcceptActive })}
+              type="button"
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
+                isAutoAcceptActive
+                  ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                  : 'bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={isAutoAcceptActive}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
+                  isAutoAcceptActive ? 'translate-x-0' : '-translate-x-6'
+                }`}
+              />
+            </button>
           </div>
 
-          {/* Toggle Switch */}
+          {/* 1B: الرفض التلقائي */}
+          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-indigo-500/15">
+            <div className="text-right">
+              <h3 className="text-sm font-bold text-rose-200">{t.autoRejectToggleTitle}</h3>
+              <p className="text-[11px] text-slate-300/80">{t.autoRejectToggleDesc}</p>
+            </div>
+            <button
+              onClick={() => onUpdateSettings({ autoReject: !isAutoRejectActive })}
+              type="button"
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
+                isAutoRejectActive
+                  ? 'bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.5)]'
+                  : 'bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={isAutoRejectActive}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
+                  isAutoRejectActive ? 'translate-x-0' : '-translate-x-6'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* 1C: وضع الاختبار */}
+          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-indigo-500/15">
+            <div className="text-right">
+              <h3 className="text-sm font-bold text-amber-200">{t.testModeToggleTitle}</h3>
+              <p className="text-[11px] text-slate-300/80">{t.testModeToggleDesc}</p>
+            </div>
+            <button
+              onClick={() => onUpdateSettings({ testMode: !isTestModeActive })}
+              type="button"
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
+                isTestModeActive
+                  ? 'bg-amber-500 shadow-[0_0_12px_rgba(245,158,11,0.5)]'
+                  : 'bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={isTestModeActive}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
+                  isTestModeActive ? 'translate-x-0' : '-translate-x-6'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* SECTION 1.5: تفعيل قاعدة المسافة */}
+        <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 border border-indigo-500/20 shadow-sm flex items-center justify-between gap-2">
+          <div className="text-right">
+            <h3 className="text-sm font-bold text-cyan-200">{t.distanceRuleToggleTitle}</h3>
+            <p className="text-[11px] text-slate-300/80">{t.distanceRuleToggleDesc}</p>
+          </div>
           <button
-            onClick={handleToggleAutoAccept}
+            onClick={() => onUpdateSettings({ distanceRuleEnabled: !isDistanceRuleEnabled })}
             type="button"
             className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
-              isAutoAcceptActive
-                ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+              isDistanceRuleEnabled
+                ? 'bg-cyan-500 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
                 : 'bg-slate-700'
             }`}
             role="switch"
-            aria-checked={isAutoAcceptActive}
+            aria-checked={isDistanceRuleEnabled}
           >
             <span
               className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
-                isAutoAcceptActive ? 'translate-x-0' : '-translate-x-6'
+                isDistanceRuleEnabled ? 'translate-x-0' : '-translate-x-6'
               }`}
             />
           </button>
@@ -302,55 +389,20 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
         <p className="text-[11px] text-slate-300/80">{t.customerDistanceDesc}</p>
       </div>
 
-      {/* SECTION 4: السحب السريع (Swipe Speed Slider Card) */}
-      <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 mb-3 border border-indigo-500/20 shadow-sm text-center">
-        <h3 className="text-sm font-bold text-slate-200 mb-1 flex items-center justify-center gap-1.5">
+      {/* SECTION 4: السرعة الموحدة الفائقة التلقائية */}
+      <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 mb-3 border border-cyan-500/25 shadow-sm text-center">
+        <h3 className="text-xs font-bold text-cyan-300 mb-1 flex items-center justify-center gap-1.5">
           <span>⚡</span>
-          <span>{t.fastSwipeTitle}</span>
+          <span>{t.unifiedSpeedTitle}</span>
         </h3>
-
-        <div className="text-lg font-extrabold font-mono text-cyan-400 my-0.5 drop-shadow-[0_0_8px_rgba(6,182,212,0.5)]">
-          {currentSwipeSpeed} {t.fastSwipeUnit}
-        </div>
-
-        {/* Range Slider */}
-        <div className="px-2 my-1.5 dir-ltr">
-          <input
-            type="range"
-            min={25}
-            max={200}
-            step={5}
-            value={currentSwipeSpeed}
-            onChange={(e) => handleSwipeSpeedChange(Number(e.target.value))}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-400"
-          />
-        </div>
-
-        {/* Preset Buttons for Quick Selection */}
-        <div className="grid grid-cols-4 gap-1.5 my-1.5">
-          {[25, 35, 45, 55, 70, 80, 90, 120].map((preset) => (
-            <button
-              key={preset}
-              onClick={() => handleSwipeSpeedChange(preset)}
-              className={`py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                currentSwipeSpeed === preset
-                  ? 'bg-cyan-500 text-slate-950 shadow-[0_0_10px_rgba(6,182,212,0.4)]'
-                  : 'bg-[#23315e] hover:bg-[#2b3c74] text-slate-300'
-              }`}
-            >
-              {preset} ms
-            </button>
-          ))}
-        </div>
-
-        <p className="text-[10px] text-slate-400 font-medium">
-          25ms – 120ms (خاطف وفوري للشاشة الأولى فقط) — {t.fastSwipeDesc}
+        <p className="text-[11px] text-slate-300 leading-relaxed">
+          {t.unifiedSpeedDesc}
         </p>
       </div>
 
       {/* SECTION 5: لغة بطاقة الطلب (Order Card Language) */}
-      <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 mb-3 border border-indigo-500/20 shadow-sm">
-        <div className="flex items-center justify-between mb-2">
+      <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 mb-4 border border-indigo-500/20 shadow-sm">
+        <div className="flex items-center justify-between">
           <div className="text-right">
             <h3 className="text-xs font-bold text-slate-200">{t.orderCardLangTitle}</h3>
             <p className="text-[10px] text-slate-400">{t.orderCardLangDesc}</p>
@@ -381,69 +433,28 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
           </div>
         </div>
       </div>
-
-      {/* SECTION 6: فاصل النقرات المتتالية (Repeated-tap Interval Card) */}
-      <div className="bg-[#1b2548]/85 rounded-2xl p-3.5 mb-4 border border-indigo-500/20 shadow-sm">
-        <div className="text-center mb-1.5">
-          <h3 className="text-xs font-bold text-slate-200">
-            {t.repeatedTapTitle}
-          </h3>
-        </div>
-
-        {/* Enable custom interval toggle row */}
-        <div className="flex items-center justify-between my-1.5 text-xs text-slate-300">
-          <span className="text-[11px]">{t.enableCustomValue}</span>
-          <button
-            onClick={() => onUpdateSettings({ enableCustomInterval: !isCustomIntervalEnabled })}
-            type="button"
-            className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
-              isCustomIntervalEnabled ? 'bg-cyan-500' : 'bg-slate-700'
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                isCustomIntervalEnabled ? 'translate-x-0' : '-translate-x-5'
-              }`}
-            />
-          </button>
-        </div>
-
-        {/* Numeric input box */}
-        <div className="flex items-center justify-center gap-2 mt-1.5 dir-ltr">
-          <input
-            type="number"
-            min={5}
-            max={1000}
-            disabled={!isCustomIntervalEnabled}
-            value={currentTapInterval}
-            onChange={(e) => handleTapIntervalChange(Number(e.target.value))}
-            className={`w-20 h-8 px-2 text-center rounded-xl font-mono font-bold text-xs border transition-all ${
-              isCustomIntervalEnabled
-                ? 'bg-[#0e152a] text-cyan-300 border-cyan-500/50 shadow-inner'
-                : 'bg-slate-800/60 text-slate-500 border-slate-700/50 cursor-not-allowed'
-            }`}
-          />
-          <span className="text-[11px] text-slate-400 font-mono">{t.msUnit}</span>
-        </div>
-        <p className="text-[10px] text-slate-400 text-center mt-1">
-          {t.repeatedTapDesc}
-        </p>
-      </div>
-      {/* Close SECTION 6 */}
       </div>
       {/* Close SCROLLABLE BODY (flex-1 overflow-y-auto) */}
 
-      {/* STICKY FOOTER: زر حفظ الإعدادات ثابت دائماً في الأسفل وواضح 100% */}
+      {/* STICKY FOOTER: أزرار الحفظ وإعادة الضبط ثابتة في الأسفل */}
       <div className="shrink-0 p-4 pt-2.5 pb-3 border-t border-indigo-500/30 bg-[#101728]/98 backdrop-blur-md shadow-[0_-10px_25px_rgba(0,0,0,0.5)] z-20">
-        {/* BIG GLOWING GREEN BUTTON: حفظ الإعدادات (Save Settings) */}
-        <button
-          type="button"
-          onClick={handleSaveSettings}
-          className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 active:scale-98 text-slate-950 font-black text-sm tracking-wide shadow-[0_0_25px_rgba(16,185,129,0.55)] transition-all cursor-pointer flex items-center justify-center gap-2 border border-emerald-300/40"
-        >
-          <Check className="w-5 h-5 stroke-[3]" />
-          <span>{t.saveSettings}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSaveSettings}
+            className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 active:scale-98 text-slate-950 font-black text-sm tracking-wide shadow-[0_0_25px_rgba(16,185,129,0.45)] transition-all cursor-pointer flex items-center justify-center gap-2 border border-emerald-300/40"
+          >
+            <Check className="w-5 h-5 stroke-[3]" />
+            <span>{t.saveSettings}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetDefaults}
+            className="py-3 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 font-bold text-xs transition-all cursor-pointer"
+          >
+            {t.resetDefaults}
+          </button>
+        </div>
 
         {/* FOOTER SHORTCUT HINT */}
         <p className="text-[10px] text-slate-400 text-center mt-1.5 font-medium leading-relaxed">

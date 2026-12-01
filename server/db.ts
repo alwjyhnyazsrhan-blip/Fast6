@@ -26,6 +26,9 @@ export interface DeviceSettings {
   maxDistanceKm: number;
   maxPickupDistanceKm: number;
   autoAccept: boolean;
+  autoReject?: boolean;
+  testMode?: boolean;
+  distanceRuleEnabled?: boolean;
   soundAlerts: boolean;
   minPayoutSar: number;
   vibrationFeedback: boolean;
@@ -61,10 +64,13 @@ const DEFAULT_SETTINGS: DeviceSettings = {
   maxDistanceKm: 3.0,
   maxPickupDistanceKm: 1.5,
   autoAccept: true,
+  autoReject: false,
+  testMode: false,
+  distanceRuleEnabled: true,
   soundAlerts: true,
   minPayoutSar: 0.0,
   vibrationFeedback: false,
-  swipeSpeedMs: 60,
+  swipeSpeedMs: 25,
   tapIntervalMs: 10,
   enableCustomInterval: false,
 };
@@ -179,6 +185,15 @@ class DeviceDatabase {
     }
     if (typeof newSettings.autoAccept === 'boolean') {
       device.settings.autoAccept = newSettings.autoAccept;
+    }
+    if (typeof newSettings.autoReject === 'boolean') {
+      device.settings.autoReject = newSettings.autoReject;
+    }
+    if (typeof newSettings.testMode === 'boolean') {
+      device.settings.testMode = newSettings.testMode;
+    }
+    if (typeof newSettings.distanceRuleEnabled === 'boolean') {
+      device.settings.distanceRuleEnabled = newSettings.distanceRuleEnabled;
     }
     if (typeof newSettings.soundAlerts === 'boolean') {
       device.settings.soundAlerts = newSettings.soundAlerts;

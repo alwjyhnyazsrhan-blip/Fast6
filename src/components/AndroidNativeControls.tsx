@@ -227,7 +227,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </div>
           <span className="text-[11px] text-teal-300 font-medium flex items-center gap-1">
             <Zap className="w-3 h-3 text-teal-400" />
-            تحكم مزدوج: المطعم (≤ {settings.maxPickupDistanceKm ?? 1.5} كم) • العميل (≤ {settings.maxDistanceKm ?? 3.0} كم) • سحب خاطف ({settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55}ms)
+            المطعم (≤ {settings.maxPickupDistanceKm ?? 1.5} كم) • العميل (≤ {settings.maxDistanceKm ?? 3.0} كم) • سرعة موحدة فائقة تلقائية
           </span>
         </div>
 
@@ -264,14 +264,20 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
           <span>حالة خدمة أندرويد: {status.isRunning ? 'نشطة ومتصلة' : 'متوقفة'}</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span>نطاق العميل: <strong className="text-emerald-400 font-bold">{settings.maxDistanceKm ?? 3.0} كم</strong></span>
           <span>•</span>
           <span>نطاق المطعم: <strong className="text-teal-400 font-bold">{settings.maxPickupDistanceKm ?? 1.5} كم</strong></span>
           <span>•</span>
-          <span>آلية القبول: <strong className="text-teal-300 font-bold">سحب فوري ({settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55}ms)</strong></span>
-          <span>•</span>
           <span>القبول التلقائي: <strong className={settings.autoAccept ? 'text-emerald-400' : 'text-slate-400'}>{settings.autoAccept ? 'مفعل' : 'معطل'}</strong></span>
+          <span>•</span>
+          <span>الرفض التلقائي: <strong className={settings.autoReject ? 'text-rose-400' : 'text-slate-400'}>{settings.autoReject ? 'مفعل' : 'معطل'}</strong></span>
+          {settings.testMode && (
+            <>
+              <span>•</span>
+              <span className="text-amber-300 font-bold">وضع الاختبار: مفعل 🧪</span>
+            </>
+          )}
         </div>
       </div>
     </div>

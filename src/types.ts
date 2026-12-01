@@ -25,6 +25,7 @@ export interface OrderItem {
   payoutSar: number;
   detectedAt: Date;
   status: 'accepted' | 'rejected';
+  actionMode?: 'auto_accepted' | 'auto_rejected' | 'test_accepted' | 'test_rejected' | 'skipped';
   rejectionReason?: string;
   autoAccepted: boolean;
   coordinates?: {
@@ -38,6 +39,9 @@ export interface LocateGoSettings {
   maxDistanceKm: number;
   maxPickupDistanceKm: number;
   autoAccept: boolean;
+  autoReject?: boolean;
+  testMode?: boolean;
+  distanceRuleEnabled?: boolean;
   soundAlerts: boolean;
   minPayoutSar: number;
   vibrationFeedback: boolean;

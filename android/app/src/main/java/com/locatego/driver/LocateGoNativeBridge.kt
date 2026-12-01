@@ -29,11 +29,14 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("maxDistanceKm", prefs.getFloat("max_distance_km", 3.0f).toDouble())
             put("maxPickupDistanceKm", prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble())
             put("autoAccept", prefs.getBoolean("auto_accept", true))
+            put("autoReject", prefs.getBoolean("auto_reject", false))
+            put("testMode", prefs.getBoolean("test_mode", false))
+            put("distanceRuleEnabled", prefs.getBoolean("distance_rule_enabled", true))
             put("soundAlerts", prefs.getBoolean("sound_alerts", true))
             put("minPayoutSar", prefs.getFloat("min_payout_sar", 0.0f).toDouble())
             put("vibrationFeedback", prefs.getBoolean("vibration_feedback", false))
-            val rawSpeed = prefs.getInt("swipe_speed_ms", 55)
-            put("swipeSpeedMs", if (rawSpeed < 25) 55 else rawSpeed)
+            val rawSpeed = prefs.getInt("swipe_speed_ms", 25)
+            put("swipeSpeedMs", if (rawSpeed < 25) 25 else rawSpeed)
             put("tapIntervalMs", prefs.getInt("tap_interval_ms", 10))
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
@@ -58,6 +61,15 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             }
             if (json.has("autoAccept")) {
                 editor.putBoolean("auto_accept", json.getBoolean("autoAccept"))
+            }
+            if (json.has("autoReject")) {
+                editor.putBoolean("auto_reject", json.getBoolean("autoReject"))
+            }
+            if (json.has("testMode")) {
+                editor.putBoolean("test_mode", json.getBoolean("testMode"))
+            }
+            if (json.has("distanceRuleEnabled")) {
+                editor.putBoolean("distance_rule_enabled", json.getBoolean("distanceRuleEnabled"))
             }
             if (json.has("soundAlerts")) {
                 editor.putBoolean("sound_alerts", json.getBoolean("soundAlerts"))
@@ -91,6 +103,17 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             e.printStackTrace()
             false
         }
+    }
+
+    @JavascriptInterface
+    fun getLocalOrdersJson(): String {
+        return DecisionLogStore.getDecisionsJson(activity)
+    }
+
+    @JavascriptInterface
+    fun clearLocalOrders(): Boolean {
+        DecisionLogStore.clearDecisions(activity)
+        return true
     }
 
     /**
@@ -129,21 +152,29 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     activity.killAllBackgroundServicesAndNotifications()
                     return@runOnUiThread
                 }
-                prefs.edit()
-                    .putBoolean("helper_active", true)
-                    .putBoolean("auto_accept", true)
-                    .commit()
+                val hasAnyMode = prefs.getBoolean("auto_accept", true) ||
+                    prefs.getBoolean("auto_reject", false) ||
+                    prefs.getBoolean("test_mode", false)
+                val editor = prefs.edit().putBoolean("helper_active", true)
+                if (!hasAnyMode) {
+                    editor.putBoolean("auto_accept", true)
+                }
+                editor.commit()
                 LocateGoAccessibilityService.syncFromPreferences(activity)
                 activity.startLocationService()
-                Toast.makeText(activity, "⚡ تم تفعيل أداة المساعد والقبول التلقائي بنجاح", Toast.LENGTH_SHORT).show()
+                if (Settings.canDrawOverlays(activity) && !FloatingOverlayService.isOverlayShowing) {
+                    try {
+                        activity.startService(Intent(activity, FloatingOverlayService::class.java))
+                    } catch (_: Exception) {}
+                }
+                Toast.makeText(activity, "⚡ تم بدء المراقبة النشطة بنجاح", Toast.LENGTH_SHORT).show()
             } else {
                 prefs.edit()
                     .putBoolean("helper_active", false)
-                    .putBoolean("auto_accept", false)
                     .commit()
                 activity.stopLocationService()
                 LocateGoAccessibilityService.syncFromPreferences(activity)
-                Toast.makeText(activity, "🛑 تم إيقاف المساعد مؤقتاً", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "🛑 تم إيقاف المراقبة مؤقتاً", Toast.LENGTH_SHORT).show()
             }
             activity.syncStateToWeb()
         }
@@ -157,7 +188,6 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         activity.runOnUiThread {
             prefs.edit()
                 .putBoolean("helper_active", false)
-                .putBoolean("auto_accept", false)
                 .commit()
             activity.killAllBackgroundServicesAndNotifications()
             LocateGoAccessibilityService.syncFromPreferences(activity)

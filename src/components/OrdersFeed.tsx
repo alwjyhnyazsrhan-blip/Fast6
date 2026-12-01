@@ -625,15 +625,32 @@ export const OrdersFeed: React.FC<OrdersFeedProps> = ({
                     {/* Final Decision Badge */}
                     <div
                       className={`px-3 py-2 rounded-xl flex items-center gap-1.5 text-xs font-bold border ${
-                        isAccepted
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
-                          : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        order.actionMode === 'test_accepted' || order.actionMode === 'test_rejected'
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                          : isAccepted
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
+                            : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                       }`}
                     >
-                      {isAccepted ? (
+                      {order.actionMode === 'test_accepted' ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-amber-400" />
+                          <span>اختبار: مطابق للقبول 🧪</span>
+                        </>
+                      ) : order.actionMode === 'test_rejected' ? (
+                        <>
+                          <XCircle className="w-4 h-4 text-amber-400" />
+                          <span>اختبار: مؤهل للرفض 🧪</span>
+                        </>
+                      ) : isAccepted ? (
                         <>
                           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                          <span>تم القبول الآلي بالسحب ⚡</span>
+                          <span>نفّذت النقرة بنجاح ⚡</span>
+                        </>
+                      ) : order.actionMode === 'auto_rejected' ? (
+                        <>
+                          <XCircle className="w-4 h-4 text-rose-400" />
+                          <span>تم الرفض التلقائي 🚫</span>
                         </>
                       ) : (
                         <>

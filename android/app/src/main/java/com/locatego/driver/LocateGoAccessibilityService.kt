@@ -163,12 +163,16 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
         // تخزين الإعدادات في الذاكرة الحية المشتركة (0ns) لتحديثها لحظياً فور الحفظ من LocateGoNativeBridge
         @Volatile var liveIsVipLicensed: Boolean = false
+        @Volatile var liveHelperActive: Boolean = false
         @Volatile var liveMaxAllowedKm: Double = 3.0
         @Volatile var liveMaxPickupKm: Double = 1.5
         @Volatile var liveMinPayoutSar: Double = 0.0
         @Volatile var liveAutoAccept: Boolean = true
+        @Volatile var liveAutoReject: Boolean = false
+        @Volatile var liveTestMode: Boolean = false
+        @Volatile var liveDistanceRuleEnabled: Boolean = true
         @Volatile var liveSoundAlerts: Boolean = true
-        @Volatile var liveSwipeSpeedMs: Long = 55L
+        @Volatile var liveSwipeSpeedMs: Long = 25L
         @Volatile var liveTapIntervalMs: Long = 10L
         @Volatile var liveEnableCustomInterval: Boolean = false
         @Volatile var liveOrderCardLanguage: String = "ar"
@@ -177,13 +181,17 @@ class LocateGoAccessibilityService : AccessibilityService() {
             try {
                 val prefs = context.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 liveIsVipLicensed = prefs.getBoolean("is_vip_licensed", false)
+                liveAutoAccept = prefs.getBoolean("auto_accept", true)
+                liveAutoReject = prefs.getBoolean("auto_reject", false)
+                liveTestMode = prefs.getBoolean("test_mode", false)
+                liveDistanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
+                liveHelperActive = prefs.getBoolean("helper_active", liveAutoAccept)
                 liveMaxAllowedKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
                 liveMaxPickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
                 liveMinPayoutSar = prefs.getFloat("min_payout_sar", 0.0f).toDouble()
-                liveAutoAccept = prefs.getBoolean("auto_accept", true)
                 liveSoundAlerts = prefs.getBoolean("sound_alerts", true)
-                val savedSpeed = prefs.getInt("swipe_speed_ms", 55)
-                liveSwipeSpeedMs = (if (savedSpeed < 25) 55 else savedSpeed).toLong().coerceIn(25L, 500L)
+                val savedSpeed = prefs.getInt("swipe_speed_ms", 25)
+                liveSwipeSpeedMs = (if (savedSpeed < 25) 25 else savedSpeed).toLong().coerceIn(25L, 500L)
                 liveTapIntervalMs = prefs.getInt("tap_interval_ms", 10).toLong()
                 liveEnableCustomInterval = prefs.getBoolean("enable_custom_interval", false)
                 liveOrderCardLanguage = prefs.getString("order_card_language", "ar") ?: "ar"
@@ -344,20 +352,24 @@ class LocateGoAccessibilityService : AccessibilityService() {
         sharedPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
             when (key) {
                 "is_vip_licensed" -> liveIsVipLicensed = sp.getBoolean("is_vip_licensed", false)
-                "max_distance_km" -> liveMaxAllowedKm = sp.getFloat("max_distance_km", 3.0f).toDouble()
-                "max_pickup_distance_km" -> liveMaxPickupKm = sp.getFloat("max_pickup_distance_km", 1.5f).toDouble()
-                "min_payout_sar" -> liveMinPayoutSar = sp.getFloat("min_payout_sar", 0.0f).toDouble()
-                "auto_accept" -> {
-                    liveAutoAccept = sp.getBoolean("auto_accept", true)
-                    if (!liveAutoAccept) {
+                "helper_active" -> {
+                    liveHelperActive = sp.getBoolean("helper_active", false)
+                    if (!liveHelperActive) {
                         postAcceptCooldownUntilMs = 0L
                         cooldownRescanJob?.cancel()
                     }
                 }
+                "max_distance_km" -> liveMaxAllowedKm = sp.getFloat("max_distance_km", 3.0f).toDouble()
+                "max_pickup_distance_km" -> liveMaxPickupKm = sp.getFloat("max_pickup_distance_km", 1.5f).toDouble()
+                "min_payout_sar" -> liveMinPayoutSar = sp.getFloat("min_payout_sar", 0.0f).toDouble()
+                "auto_accept" -> liveAutoAccept = sp.getBoolean("auto_accept", true)
+                "auto_reject" -> liveAutoReject = sp.getBoolean("auto_reject", false)
+                "test_mode" -> liveTestMode = sp.getBoolean("test_mode", false)
+                "distance_rule_enabled" -> liveDistanceRuleEnabled = sp.getBoolean("distance_rule_enabled", true)
                 "sound_alerts" -> liveSoundAlerts = sp.getBoolean("sound_alerts", true)
                 "swipe_speed_ms" -> {
-                    val updated = sp.getInt("swipe_speed_ms", 55)
-                    liveSwipeSpeedMs = (if (updated < 25) 55 else updated).toLong().coerceIn(25L, 500L)
+                    val updated = sp.getInt("swipe_speed_ms", 25)
+                    liveSwipeSpeedMs = (if (updated < 25) 25 else updated).toLong().coerceIn(25L, 500L)
                 }
                 "tap_interval_ms" -> liveTapIntervalMs = sp.getInt("tap_interval_ms", 10).toLong()
                 "enable_custom_interval" -> liveEnableCustomInterval = sp.getBoolean("enable_custom_interval", false)
@@ -370,11 +382,10 @@ class LocateGoAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
-        // فحص صارم وسريع لحالة ترخيص VIP من الذاكرة الحية في 0 نانو ثانية دون إبطاء الواجهة
+        // فحص صارم وسريع لحالة ترخيص VIP والمراقبة النشطة من الذاكرة الحية في 0 نانو ثانية
         if (!liveIsVipLicensed) return
-
-        // فحص سريع: إذا كان القبول التلقائي مغلقاً في الذاكرة الحية نخرج فوراً
-        if (!liveAutoAccept) return
+        if (!liveHelperActive) return
+        if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
 
         val packageName: String = event.packageName?.toString() ?: ""
         val lowerPkg = packageName.trim().lowercase()
@@ -431,6 +442,11 @@ class LocateGoAccessibilityService : AccessibilityService() {
         val isSlider: Boolean
     )
 
+    private data class RejectCandidate(
+        val node: AccessibilityNodeInfo,
+        val bounds: Rect
+    )
+
     /**
      * نتيجة المسح الفوري الأحادي للشاشة
      */
@@ -438,6 +454,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         val texts: MutableList<String> = mutableListOf(),
         val positionedTexts: MutableList<Pair<Int, String>> = mutableListOf(),
         val acceptCandidates: MutableList<AcceptCandidate> = mutableListOf(),
+        val rejectCandidates: MutableList<RejectCandidate> = mutableListOf(),
         val positionedDistances: MutableList<Triple<Int, Int, Double>> = mutableListOf(),
         var driverAnchorX: Int? = null,
         var driverAnchorY: Int? = null,
@@ -541,15 +558,24 @@ class LocateGoAccessibilityService : AccessibilityService() {
         val evalDeliveryKm = deliveryDistKm ?: allDists.maxOrNull()
         val evalPickupKm = pickupDistKm ?: (if (allDists.size >= 2) allDists.minOrNull() else null)
 
-        val isDeliveryWithinLimit = evalDeliveryKm != null && evalDeliveryKm <= maxAllowedDelivery
-        val isPickupWithinLimit = evalPickupKm == null || evalPickupKm <= maxAllowedPickup
-        val isOrderMatching = hasAnyDistance && isDeliveryWithinLimit && isPickupWithinLimit
+        val isOrderMatching: Boolean
+        val rejectReason: String?
 
-        val rejectReason = if (isOrderMatching) null else when {
-            !hasAnyDistance -> "لم يتم العثور على مسافة رقمية واضحة في العرض"
-            !isDeliveryWithinLimit -> "مسافة العميل ($evalDeliveryKm كم) تتجاوز الحد الأقصى ($maxAllowedDelivery كم)"
-            !isPickupWithinLimit -> "مسافة المطعم ($evalPickupKm كم) تتجاوز الحد الأقصى ($maxAllowedPickup كم)"
-            else -> "معطل أو خارج النطاق المحدد"
+        if (!liveDistanceRuleEnabled) {
+            isOrderMatching = true
+            rejectReason = null
+        } else {
+            val isDeliveryWithinLimit = evalDeliveryKm != null && evalDeliveryKm <= maxAllowedDelivery
+            val isPickupWithinLimit = evalPickupKm == null || evalPickupKm <= maxAllowedPickup
+            isOrderMatching = hasAnyDistance && isDeliveryWithinLimit && isPickupWithinLimit
+            rejectReason = if (isOrderMatching) null else when {
+                !hasAnyDistance -> "لم يتم العثور على مسافة رقمية واضحة في العرض"
+                !isDeliveryWithinLimit && !isPickupWithinLimit ->
+                    "تجاوزت المسافتان الحد الأقصى (المطعم $evalPickupKm كم > $maxAllowedPickup كم • العميل $evalDeliveryKm كم > $maxAllowedDelivery كم)"
+                !isDeliveryWithinLimit -> "مسافة العميل ($evalDeliveryKm كم) تتجاوز الحد الأقصى ($maxAllowedDelivery كم)"
+                !isPickupWithinLimit -> "مسافة المطعم ($evalPickupKm كم) تتجاوز الحد الأقصى ($maxAllowedPickup كم)"
+                else -> "معطل أو خارج النطاق المحدد"
+            }
         }
 
         return EvaluatedOrderCard(
@@ -780,7 +806,10 @@ class LocateGoAccessibilityService : AccessibilityService() {
                     scanResult.driverAnchorY = altScan.driverAnchorY
                     scanResult.storeAnchorX = altScan.storeAnchorX
                     scanResult.storeAnchorY = altScan.storeAnchorY
+                    scanResult.acceptCandidates.clear()
                     scanResult.acceptCandidates.addAll(altScan.acceptCandidates)
+                    scanResult.rejectCandidates.clear()
+                    scanResult.rejectCandidates.addAll(altScan.rejectCandidates)
                     scanResult.directDeliveryKm = altScan.directDeliveryKm
                     scanResult.directPickupKm = altScan.directPickupKm
                     scanResult.directPayoutSar = altScan.directPayoutSar
@@ -862,57 +891,140 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
         pruneOrderCaches(now)
 
-        val matchingBatch = evaluatedCards.filter { card ->
-            card.isMatching &&
-                processedOrdersCache[card.dedupKey]?.let { now - it < 900L } != true &&
-                failedSwipeBackoffCache[card.dedupKey]?.let { now - it < 120L } != true
+        // 🧪 وضع الاختبار: فحص وعرض القرار في السجل فقط بدون أي نقر أو سحب فعلي على الشاشة
+        if (liveTestMode) {
+            val testFreshCards = evaluatedCards.filter { card ->
+                processedOrdersCache[card.dedupKey]?.let { now - it < 4_000L } != true
+            }
+            if (testFreshCards.isEmpty()) return
+
+            var playedSound = false
+            for (card in testFreshCards) {
+                processedOrdersCache[card.dedupKey] = now
+                if (!playedSound) {
+                    if (card.isMatching) notifyDriverAcceptedAsync() else notifyDriverRejectedAsync()
+                    playedSound = true
+                }
+                val actionMode = if (card.isMatching) "test_accepted" else "test_rejected"
+                val statusStr = if (card.isMatching) "accepted" else "rejected"
+                val reasonText = if (card.isMatching) {
+                    "🧪 وضع الاختبار: جميع الشروط مستوفاة (لم يتم النقر فعلياً)"
+                } else {
+                    "🧪 وضع الاختبار: ${card.rejectReason ?: "تجاوز حد المسافة"} (لم يتم النقر فعلياً)"
+                }
+                serviceScope.launch {
+                    try {
+                        val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                        Log.i(
+                            "LocateGoService",
+                            "🧪 TEST MODE [$statusStr] App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
+                        )
+                        DecisionLogStore.recordDecision(
+                            context = this@LocateGoAccessibilityService,
+                            deviceId = renderClient.deviceId,
+                            appName = resolvedAppName,
+                            storeName = storeName,
+                            customerDistrict = customerDistrict,
+                            pickupDistanceKm = card.evalPickupKm,
+                            deliveryDistanceKm = card.evalDeliveryKm,
+                            distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                            payoutSar = idAndPayout.second,
+                            status = statusStr,
+                            actionMode = actionMode,
+                            rejectionReason = reasonText,
+                            autoAccepted = false
+                        )
+                    } catch (_: Exception) {}
+                }
+            }
+            return
+        }
+
+        val matchingBatch = if (liveAutoAccept) {
+            evaluatedCards.filter { card ->
+                card.isMatching &&
+                    processedOrdersCache[card.dedupKey]?.let { now - it < 900L } != true &&
+                    failedSwipeBackoffCache[card.dedupKey]?.let { now - it < 120L } != true
+            }
+        } else {
+            emptyList()
         }
 
         val skippedList = evaluatedCards.filter { card ->
-            !card.isMatching && processedOrdersCache[card.dedupKey]?.let { now - it < 1500L } != true
+            !card.isMatching && processedOrdersCache[card.dedupKey]?.let { now - it < 450L } != true
         }
 
-        for (skipped in skippedList) {
-            processedOrdersCache[skipped.dedupKey] = now
-            Log.w("LocateGoService", "🚫 ORDER SKIPPED: ${skipped.rejectReason}")
+        // إذا كان هناك طلبات مطابقة والقبول التلقائي مفعل، الأولوية المطلقة للقبول الفوري بدون تأخير
+        if (matchingBatch.isNotEmpty()) {
+            isBatchGestureRunning = true
+            for (card in matchingBatch) {
+                processedOrdersCache[card.dedupKey] = now
+            }
+
+            dispatchInstantAcceptChain(
+                matchingBatch = matchingBatch,
+                index = 0,
+                anyAcceptedSoFar = false,
+                packageName = packageName,
+                resolvedAppName = resolvedAppName
+            )
+            return
         }
-        if (skippedList.isNotEmpty() && matchingBatch.isEmpty()) {
-            notifyDriverRejectedAsync()
+
+        // معالجة الطلبات المستبعدة: إما الرفض التلقائي بالنقر الفوري على زر الرفض أو التوثيق فقط
+        if (skippedList.isNotEmpty()) {
             val firstSkip = skippedList.first()
-            serviceScope.launch {
-                try {
-                    val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(firstSkip.rawTexts, firstSkip.directPayoutHint)
-                    renderClient.evaluateOrder(
-                        appName = resolvedAppName,
-                        storeName = storeName,
-                        distanceKm = firstSkip.evalDeliveryKm ?: firstSkip.targetEvaluationDistanceKm,
-                        payoutSar = idAndPayout.second,
-                        orderId = idAndPayout.first,
-                        customerDistrict = customerDistrict,
-                        driverLat = LocationTrackingService.currentLatitude,
-                        driverLng = LocationTrackingService.currentLongitude,
-                        pickupDistanceKm = firstSkip.evalPickupKm,
-                        deliveryDistanceKm = firstSkip.evalDeliveryKm
-                    )
-                } catch (_: Exception) {}
+            val rejectTarget = if (liveAutoReject) findRejectCandidateForCard(firstSkip, scanResult.rejectCandidates) else null
+
+            if (liveAutoReject && rejectTarget != null) {
+                processedOrdersCache[firstSkip.dedupKey] = now
+                isBatchGestureRunning = true
+                dispatchInstantRejectTap(
+                    card = firstSkip,
+                    rejectCand = rejectTarget,
+                    packageName = packageName,
+                    resolvedAppName = resolvedAppName
+                )
+            } else {
+                for (skipped in skippedList) {
+                    processedOrdersCache[skipped.dedupKey] = now
+                    Log.w("LocateGoService", "🚫 ORDER SKIPPED: ${skipped.rejectReason}")
+                }
+                notifyDriverRejectedAsync()
+                serviceScope.launch {
+                    try {
+                        val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(firstSkip.rawTexts, firstSkip.directPayoutHint)
+                        DecisionLogStore.recordDecision(
+                            context = this@LocateGoAccessibilityService,
+                            deviceId = renderClient.deviceId,
+                            appName = resolvedAppName,
+                            storeName = storeName,
+                            customerDistrict = customerDistrict,
+                            pickupDistanceKm = firstSkip.evalPickupKm,
+                            deliveryDistanceKm = firstSkip.evalDeliveryKm,
+                            distanceKm = firstSkip.evalDeliveryKm ?: firstSkip.targetEvaluationDistanceKm,
+                            payoutSar = idAndPayout.second,
+                            status = "rejected",
+                            actionMode = "skipped",
+                            rejectionReason = firstSkip.rejectReason,
+                            autoAccepted = false
+                        )
+                        renderClient.evaluateOrder(
+                            appName = resolvedAppName,
+                            storeName = storeName,
+                            distanceKm = firstSkip.evalDeliveryKm ?: firstSkip.targetEvaluationDistanceKm,
+                            payoutSar = idAndPayout.second,
+                            orderId = idAndPayout.first,
+                            customerDistrict = customerDistrict,
+                            driverLat = LocationTrackingService.currentLatitude,
+                            driverLng = LocationTrackingService.currentLongitude,
+                            pickupDistanceKm = firstSkip.evalPickupKm,
+                            deliveryDistanceKm = firstSkip.evalDeliveryKm
+                        )
+                    } catch (_: Exception) {}
+                }
             }
         }
-
-        if (matchingBatch.isEmpty()) return
-
-        // حجز الدفعة فوراً وإطلاق الإيماءة مباشرة على نفس المسار الرئيسي دون أي انتقال خيطي (0ms Thread-Hop Delay)
-        isBatchGestureRunning = true
-        for (card in matchingBatch) {
-            processedOrdersCache[card.dedupKey] = now
-        }
-
-        dispatchInstantAcceptChain(
-            matchingBatch = matchingBatch,
-            index = 0,
-            anyAcceptedSoFar = false,
-            packageName = packageName,
-            resolvedAppName = resolvedAppName
-        )
     }
 
     private fun startPostAcceptCooldown(resumePkg: String) {
@@ -926,15 +1038,142 @@ class LocateGoAccessibilityService : AccessibilityService() {
             delay(POST_ACCEPT_COOLDOWN_MS)
             postAcceptCooldownUntilMs = 0L
             val targetPkg = cooldownResumePackage.ifBlank { resumePkg }
+            if (!liveHelperActive || (!liveAutoAccept && !liveAutoReject && !liveTestMode)) return@launch
             try {
                 val freshRoots = findPackageWindowRoots(targetPkg)
                 val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
                 val freshRoot = activeFresh ?: freshRoots.firstOrNull()
-                if (freshRoot != null && liveIsVipLicensed && liveAutoAccept) {
+                if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
                     Log.i("LocateGoService", "▶️ Post-accept 5s cooldown finished — resuming offer scan.")
                     inspectScreenForOrderOffer(freshRoot, targetPkg, freshRoots)
                 }
             } catch (_: Exception) {}
+        }
+    }
+
+    private fun findRejectCandidateForCard(
+        card: EvaluatedOrderCard,
+        rejectCandidates: List<RejectCandidate>
+    ): RejectCandidate? {
+        if (rejectCandidates.isEmpty()) return null
+        val acceptCenterY = card.candidate?.bounds?.centerY() ?: return rejectCandidates.firstOrNull()
+        val maxDistanceY = dpPx(260f).toInt()
+        return rejectCandidates
+            .filter { kotlin.math.abs(it.bounds.centerY() - acceptCenterY) <= maxDistanceY }
+            .minByOrNull { kotlin.math.abs(it.bounds.centerY() - acceptCenterY) }
+            ?: if (rejectCandidates.size == 1) rejectCandidates.first() else null
+    }
+
+    private fun dispatchInstantRejectTap(
+        card: EvaluatedOrderCard,
+        rejectCand: RejectCandidate,
+        packageName: String,
+        resolvedAppName: String
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            isBatchGestureRunning = false
+            return
+        }
+
+        val (screenWidth, screenHeight) = getRealScreenSize()
+        val bounds = Rect()
+        val refreshed = try { rejectCand.node.refresh() } catch (_: Exception) { false }
+        if (refreshed) rejectCand.node.getBoundsInScreen(bounds)
+        if (bounds.isEmpty) bounds.set(rejectCand.bounds)
+
+        if (bounds.isEmpty || bounds.centerY() < (screenHeight * 0.06f)) {
+            isBatchGestureRunning = false
+            return
+        }
+
+        val cx = bounds.centerX().toFloat().coerceIn(2f, screenWidth - 2f)
+        val cy = bounds.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
+        val tapPath = Path().apply {
+            moveTo(cx, cy)
+            lineTo(cx, cy)
+        }
+        val tapGesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 8L))
+            .build()
+
+        val watchdog = Runnable {
+            isBatchGestureRunning = false
+        }
+        mainHandler.postDelayed(watchdog, 120L)
+
+        val dispatched = try {
+            dispatchGesture(tapGesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    mainHandler.removeCallbacks(watchdog)
+                    isBatchGestureRunning = false
+                    notifyDriverRejectedAsync()
+
+                    serviceScope.launch {
+                        try {
+                            val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                            val reason = "${card.rejectReason ?: "تجاوز الحد الأقصى"} — تم الرفض التلقائي"
+                            Log.i(
+                                "LocateGoService",
+                                "🚫⚡ HYPER AUTO-REJECTED App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
+                            )
+                            DecisionLogStore.recordDecision(
+                                context = this@LocateGoAccessibilityService,
+                                deviceId = renderClient.deviceId,
+                                appName = resolvedAppName,
+                                storeName = storeName,
+                                customerDistrict = customerDistrict,
+                                pickupDistanceKm = card.evalPickupKm,
+                                deliveryDistanceKm = card.evalDeliveryKm,
+                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                payoutSar = idAndPayout.second,
+                                status = "rejected",
+                                actionMode = "auto_rejected",
+                                rejectionReason = reason,
+                                autoAccepted = false
+                            )
+                            renderClient.evaluateOrder(
+                                appName = resolvedAppName,
+                                storeName = storeName,
+                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                payoutSar = idAndPayout.second,
+                                orderId = idAndPayout.first,
+                                customerDistrict = customerDistrict,
+                                driverLat = LocationTrackingService.currentLatitude,
+                                driverLng = LocationTrackingService.currentLongitude,
+                                pickupDistanceKm = card.evalPickupKm,
+                                deliveryDistanceKm = card.evalDeliveryKm
+                            )
+                        } catch (_: Exception) {}
+                    }
+
+                    if (pendingRescanAfterBatch) {
+                        val rescanPkg = pendingRescanPackage.ifBlank { packageName }
+                        pendingRescanAfterBatch = false
+                        mainHandler.postDelayed({
+                            try {
+                                val freshRoots = findPackageWindowRoots(rescanPkg)
+                                val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
+                                val freshRoot = activeFresh ?: freshRoots.firstOrNull()
+                                if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
+                                    inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
+                                }
+                            } catch (_: Exception) {}
+                        }, 60L)
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    mainHandler.removeCallbacks(watchdog)
+                    isBatchGestureRunning = false
+                }
+            }, null)
+        } catch (_: Exception) {
+            false
+        }
+
+        if (!dispatched) {
+            mainHandler.removeCallbacks(watchdog)
+            isBatchGestureRunning = false
         }
     }
 
@@ -945,7 +1184,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         packageName: String,
         resolvedAppName: String
     ) {
-        if (index >= matchingBatch.size || !liveIsVipLicensed || !liveAutoAccept) {
+        if (index >= matchingBatch.size || !liveIsVipLicensed || !liveHelperActive || !liveAutoAccept) {
             isBatchGestureRunning = false
             if (anyAcceptedSoFar) {
                 startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
@@ -956,7 +1195,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                     val freshRoots = findPackageWindowRoots(rescanPkg)
                     val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
                     val freshRoot = activeFresh ?: freshRoots.firstOrNull()
-                    if (freshRoot != null && liveIsVipLicensed && liveAutoAccept) {
+                    if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
                         inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
                     }
                 } catch (_: Exception) {}
@@ -1002,6 +1241,21 @@ class LocateGoAccessibilityService : AccessibilityService() {
                             Log.i(
                                 "LocateGoService",
                                 "✅✅ HYPER AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Speed=${gestureMs}ms] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
+                            )
+                            DecisionLogStore.recordDecision(
+                                context = this@LocateGoAccessibilityService,
+                                deviceId = renderClient.deviceId,
+                                appName = resolvedAppName,
+                                storeName = storeName,
+                                customerDistrict = customerDistrict,
+                                pickupDistanceKm = card.evalPickupKm,
+                                deliveryDistanceKm = card.evalDeliveryKm,
+                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                payoutSar = idAndPayout.second,
+                                status = "accepted",
+                                actionMode = "auto_accepted",
+                                rejectionReason = null,
+                                autoAccepted = true
                             )
                             renderClient.evaluateOrder(
                                 appName = resolvedAppName,
@@ -1082,7 +1336,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
             else -> null
         }
 
-        // 1. فحص ورصد جميع أزرار القبول أو أشرطة السحب الخاصة بالعرض الأول فقط
+        // 1. فحص ورصد جميع أزرار القبول/الرفض أو أشرطة السحب الخاصة بالعرض الأول فقط
         if (collectButtons && node.isVisibleToUser) {
             val lowerStr = rawContent?.lowercase() ?: ""
             val isPostAcceptControl = POST_ACCEPT_CONTROL_KEYWORDS.any { lowerStr.contains(it) || viewId.contains(it) }
@@ -1090,10 +1344,42 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 result.hasScreenTwoStageSignal = true
             }
 
+            // رصد زر رفض العرض الصريح (ممنوع تماماً تطابقه مع إلغاء الطلب أو أزرار الشاشة الثانية)
+            val isExplicitRejectBtn = !isPostAcceptControl && (
+                lowerStr == "رفض" ||
+                lowerStr == "تجاهل" ||
+                lowerStr == "reject" ||
+                lowerStr == "decline" ||
+                lowerStr == "dismiss" ||
+                lowerStr.contains("رفض الطلب") ||
+                lowerStr.contains("reject order") ||
+                lowerStr.contains("decline order") ||
+                viewId.endsWith("reject") ||
+                viewId.endsWith("btn_reject") ||
+                viewId.endsWith("button_reject") ||
+                viewId.endsWith("decline") ||
+                viewId.endsWith("dismiss")
+            )
+
+            if (isExplicitRejectBtn) {
+                result.hasRejectOfferSignal = true
+                val rejBounds = Rect()
+                node.getBoundsInScreen(rejBounds)
+                if (!rejBounds.isEmpty && rejBounds.width() > 24 && rejBounds.height() > 16) {
+                    val alreadyAdded = result.rejectCandidates.any { existing ->
+                        kotlin.math.abs(existing.bounds.centerY() - rejBounds.centerY()) < 36 &&
+                            kotlin.math.abs(existing.bounds.centerX() - rejBounds.centerX()) < 120
+                    }
+                    if (!alreadyAdded) {
+                        result.rejectCandidates.add(RejectCandidate(node, rejBounds))
+                    }
+                }
+            }
+
             val isAcceptId = ACCEPT_VIEW_IDS.any { viewId.endsWith(it) || viewId.contains(it) }
             val isAcceptKeyword = rawContent != null && ALL_ACCEPT_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }
 
-            if (!isPostAcceptControl && (isAcceptId || isAcceptKeyword)) {
+            if (!isPostAcceptControl && !isExplicitRejectBtn && (isAcceptId || isAcceptKeyword)) {
                 val isBlacklisted = lowerStr.contains("reject") ||
                         lowerStr.contains("رفض") ||
                         lowerStr.contains("إلغاء") ||

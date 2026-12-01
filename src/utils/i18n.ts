@@ -45,6 +45,15 @@ export interface Translations {
   autoAcceptStopped: string;
   autoAcceptToggleTitle: string;
   autoAcceptToggleDesc: string;
+  autoRejectToggleTitle: string;
+  autoRejectToggleDesc: string;
+  testModeToggleTitle: string;
+  testModeToggleDesc: string;
+  distanceRuleToggleTitle: string;
+  distanceRuleToggleDesc: string;
+  unifiedSpeedTitle: string;
+  unifiedSpeedDesc: string;
+  resetDefaults: string;
   restaurantDistanceTitle: string;
   restaurantDistanceDesc: string;
   customerDistanceTitle: string;
@@ -109,14 +118,23 @@ export const translations: Record<Language, Translations> = {
     orderStartSent: 'تم إرسال أمر تشغيل مساعد لوكيت',
 
     // Locate Helper L.H HUD Modal
-    autoAcceptActive: 'القبول التلقائي يعمل',
-    autoAcceptStopped: 'القبول التلقائي متوقف',
+    autoAcceptActive: 'المراقبة نشطة وجاهزة للرصد',
+    autoAcceptStopped: 'المراقبة متوقفة حالياً',
     autoAcceptToggleTitle: 'القبول التلقائي',
-    autoAcceptToggleDesc: 'تشغيل أو تعطيل قبول الطلبات',
-    restaurantDistanceTitle: 'مسافة المطعم',
-    restaurantDistanceDesc: 'تعديل المسافة المسموحة بينك وبين المطعم',
-    customerDistanceTitle: 'مسافة العميل',
-    customerDistanceDesc: 'تعديل المسافة المسموحة بين المطعم والعميل',
+    autoAcceptToggleDesc: 'قبول الطلب تلقائياً إذا استوفى الشروط',
+    autoRejectToggleTitle: 'الرفض التلقائي',
+    autoRejectToggleDesc: 'رفض الطلب تلقائياً إذا تجاوز أي شرط',
+    testModeToggleTitle: 'وضع الاختبار',
+    testModeToggleDesc: 'عرض القرار في السجل فقط بدون نقر فعلي',
+    distanceRuleToggleTitle: 'تفعيل قاعدة المسافة',
+    distanceRuleToggleDesc: 'اعتماد مسافة المطعم والعميل معاً كشرط',
+    unifiedSpeedTitle: 'السرعة الموحدة الفائقة',
+    unifiedSpeedDesc: 'سرعة سحب ونقر موحدة تلقائياً بأقصى أداء يناسب شاشة جهازك (60/90/120Hz)',
+    resetDefaults: 'إعادة الضبط',
+    restaurantDistanceTitle: 'المسافة إلى المطعم',
+    restaurantDistanceDesc: 'بين موقعك والمطعم (بالكيلومتر)',
+    customerDistanceTitle: 'المسافة إلى العميل',
+    customerDistanceDesc: 'بين المطعم والعميل (بالكيلومتر)',
     fastSwipeTitle: 'السحب السريع',
     fastSwipeDesc: 'أسرع معدل لالتقاط الطلبات السريعة',
     fastSwipeUnit: 'ms',
@@ -175,14 +193,23 @@ export const translations: Record<Language, Translations> = {
     orderStartSent: 'Locate Helper start command sent',
 
     // Locate Helper L.H HUD Modal
-    autoAcceptActive: 'Auto-accept is active',
-    autoAcceptStopped: 'Auto-accept is stopped',
+    autoAcceptActive: 'Monitoring is active',
+    autoAcceptStopped: 'Monitoring is paused',
     autoAcceptToggleTitle: 'Auto Accept',
-    autoAcceptToggleDesc: 'Enable or disable accepting orders',
-    restaurantDistanceTitle: 'Restaurant Distance',
-    restaurantDistanceDesc: 'Adjust allowed distance between you and restaurant',
-    customerDistanceTitle: 'Customer Distance',
-    customerDistanceDesc: 'Adjust allowed distance between restaurant and customer',
+    autoAcceptToggleDesc: 'Accept order automatically when rules pass',
+    autoRejectToggleTitle: 'Auto Reject',
+    autoRejectToggleDesc: 'Reject order automatically when rules fail',
+    testModeToggleTitle: 'Test Mode',
+    testModeToggleDesc: 'Show decision in log only without real click',
+    distanceRuleToggleTitle: 'Enable Distance Rule',
+    distanceRuleToggleDesc: 'Require both restaurant & customer distances',
+    unifiedSpeedTitle: 'Unified Hyper-Speed',
+    unifiedSpeedDesc: 'Auto-tuned fastest response matching your display (60/90/120Hz)',
+    resetDefaults: 'Reset',
+    restaurantDistanceTitle: 'Distance to Restaurant',
+    restaurantDistanceDesc: 'Between your location and restaurant (km)',
+    customerDistanceTitle: 'Distance to Customer',
+    customerDistanceDesc: 'Between restaurant and customer (km)',
     fastSwipeTitle: 'Fast Swipe',
     fastSwipeDesc: 'Fastest rate to catch incoming orders',
     fastSwipeUnit: 'ms',

@@ -121,9 +121,12 @@ export default function App() {
           maxDistanceKm: typeof parsed.maxDistanceKm === 'number' && parsed.maxDistanceKm > 0 ? parsed.maxDistanceKm : 3.0,
           maxPickupDistanceKm: typeof parsed.maxPickupDistanceKm === 'number' && parsed.maxPickupDistanceKm > 0 ? parsed.maxPickupDistanceKm : 1.5,
           autoAccept: parsed.autoAccept ?? true,
+          autoReject: parsed.autoReject ?? false,
+          testMode: parsed.testMode ?? false,
+          distanceRuleEnabled: parsed.distanceRuleEnabled ?? true,
           soundAlerts: soundPref,
           vibrationFeedback: false,
-          swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : 55,
+          swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : 25,
           tapIntervalMs: parsed.tapIntervalMs ?? 10,
           enableCustomInterval: parsed.enableCustomInterval ?? false,
         };
@@ -133,9 +136,12 @@ export default function App() {
       maxDistanceKm: 3.0,
       maxPickupDistanceKm: 1.5,
       autoAccept: true,
+      autoReject: false,
+      testMode: false,
+      distanceRuleEnabled: true,
       soundAlerts: soundPref,
       vibrationFeedback: false,
-      swipeSpeedMs: 55,
+      swipeSpeedMs: 25,
       tapIntervalMs: 10,
       enableCustomInterval: false,
     };
@@ -560,14 +566,46 @@ export default function App() {
             maxDistanceKm: parsed.maxDistanceKm ?? prev.maxDistanceKm,
             maxPickupDistanceKm: parsed.maxPickupDistanceKm ?? prev.maxPickupDistanceKm ?? 1.5,
             autoAccept: parsed.autoAccept ?? prev.autoAccept,
+            autoReject: parsed.autoReject ?? prev.autoReject ?? false,
+            testMode: parsed.testMode ?? prev.testMode ?? false,
+            distanceRuleEnabled: parsed.distanceRuleEnabled ?? prev.distanceRuleEnabled ?? true,
             soundAlerts: parsed.soundAlerts ?? prev.soundAlerts,
             minPayoutSar: parsed.minPayoutSar ?? prev.minPayoutSar,
             vibrationFeedback: parsed.vibrationFeedback ?? prev.vibrationFeedback,
-            swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : (prev.swipeSpeedMs ?? 55),
+            swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : (prev.swipeSpeedMs ?? 25),
             tapIntervalMs: parsed.tapIntervalMs ?? prev.tapIntervalMs ?? 10,
             enableCustomInterval: parsed.enableCustomInterval ?? prev.enableCustomInterval ?? false,
             orderCardLanguage: parsed.orderCardLanguage ?? prev.orderCardLanguage ?? 'ar',
           }));
+        }
+
+        if (typeof bridge.getLocalOrdersJson === 'function') {
+          try {
+            const rawLocalOrders = bridge.getLocalOrdersJson();
+            if (rawLocalOrders) {
+              const parsedLocal = JSON.parse(rawLocalOrders);
+              if (Array.isArray(parsedLocal) && parsedLocal.length > 0) {
+                const mappedLocal: OrderItem[] = parsedLocal.map((o: any) => ({
+                  id: o.id,
+                  deviceId: o.deviceId || deviceId,
+                  appSource: resolveAppSource(o.appName),
+                  appName: o.appName || 'Locate Go',
+                  storeName: o.storeName || 'متجر العرض',
+                  customerDistrict: o.customerDistrict || 'عرض مباشر',
+                  distanceKm: o.distanceKm ?? 0,
+                  pickupDistanceKm: o.pickupDistanceKm,
+                  deliveryDistanceKm: o.deliveryDistanceKm,
+                  payoutSar: o.payoutSar ?? 18,
+                  detectedAt: new Date(o.detectedAt || Date.now()),
+                  status: o.status === 'accepted' ? 'accepted' : 'rejected',
+                  actionMode: o.actionMode,
+                  rejectionReason: o.rejectionReason,
+                  autoAccepted: Boolean(o.autoAccepted),
+                }));
+                setOrders(mappedLocal);
+              }
+            }
+          } catch {}
         }
 
         const rawStatus = bridge.getAndroidStatusJson();
@@ -576,17 +614,16 @@ export default function App() {
           if (typeof parsedStatus.isAccessibilityEnabled === 'boolean') {
             setIsAccessibilityEnabled(parsedStatus.isAccessibilityEnabled);
           }
-          if (parsedStatus.currentLatitude && parsedStatus.currentLongitude) {
-            setStatus((prev) => ({
-              ...prev,
-              isRunning: parsedStatus.isTrackingRunning ?? prev.isRunning,
-              driverLocation: {
-                lat: parsedStatus.currentLatitude,
-                lng: parsedStatus.currentLongitude,
-                updatedAt: new Date().toISOString(),
-              },
-            }));
-          }
+          setStatus((prev) => ({
+            ...prev,
+            isRunning: parsedStatus.isTrackingRunning ?? prev.isRunning,
+            isOverlayActive: parsedStatus.isOverlayShowing ?? prev.isOverlayActive,
+            driverLocation: parsedStatus.currentLatitude && parsedStatus.currentLongitude ? {
+              lat: parsedStatus.currentLatitude,
+              lng: parsedStatus.currentLongitude,
+              updatedAt: new Date().toISOString(),
+            } : prev.driverLocation,
+          }));
         }
 
         if (typeof bridge.isAccessibilityEnabled === 'function') {
@@ -597,7 +634,7 @@ export default function App() {
       }
     }
 
-    // Register callback for continuous real-time sync from Kotlin MainActivity
+    // Register callback for continuous real-time sync from Kotlin MainActivity / Floating Overlay
     window.onLocateGoNativeSync = (nativeState) => {
       if (nativeState.isVipLicensed === false) {
         setIsVipUnlocked(false);
@@ -608,16 +645,66 @@ export default function App() {
       setStatus((prev) => ({
         ...prev,
         isRunning: nativeState.isVipLicensed === false ? false : nativeState.isTrackingRunning,
+        isMonitoringScreen: nativeState.isVipLicensed === false ? false : nativeState.isTrackingRunning,
+        isOverlayActive: nativeState.isOverlayShowing ?? prev.isOverlayActive,
         driverLocation: nativeState.lat && nativeState.lng ? {
           lat: nativeState.lat,
           lng: nativeState.lng,
           updatedAt: new Date().toISOString(),
         } : prev.driverLocation,
       }));
+      if (
+        typeof nativeState.autoAccept === 'boolean' ||
+        typeof nativeState.autoReject === 'boolean' ||
+        typeof nativeState.testMode === 'boolean' ||
+        typeof nativeState.distanceRuleEnabled === 'boolean' ||
+        typeof nativeState.maxPickupDistanceKm === 'number' ||
+        typeof nativeState.maxDistanceKm === 'number'
+      ) {
+        setSettings((prev) => {
+          const synced: LocateGoSettings = {
+            ...prev,
+            autoAccept: nativeState.autoAccept ?? prev.autoAccept,
+            autoReject: nativeState.autoReject ?? prev.autoReject,
+            testMode: nativeState.testMode ?? prev.testMode,
+            distanceRuleEnabled: nativeState.distanceRuleEnabled ?? prev.distanceRuleEnabled,
+            maxPickupDistanceKm: nativeState.maxPickupDistanceKm ?? prev.maxPickupDistanceKm,
+            maxDistanceKm: nativeState.maxDistanceKm ?? prev.maxDistanceKm,
+          };
+          try {
+            localStorage.setItem('locatego_settings', JSON.stringify(synced));
+          } catch {}
+          return synced;
+        });
+      }
+    };
+
+    // Real-time background decision stream from LocateGoAccessibilityService
+    window.onLocateGoDecisionLogged = (rawOrder) => {
+      if (!rawOrder || !rawOrder.id) return;
+      const mapped: OrderItem = {
+        id: rawOrder.id,
+        deviceId: rawOrder.deviceId || deviceId,
+        appSource: resolveAppSource(rawOrder.appName),
+        appName: rawOrder.appName || 'Locate Go',
+        storeName: rawOrder.storeName || 'متجر العرض',
+        customerDistrict: rawOrder.customerDistrict || 'عرض مباشر',
+        distanceKm: rawOrder.distanceKm ?? 0,
+        pickupDistanceKm: rawOrder.pickupDistanceKm,
+        deliveryDistanceKm: rawOrder.deliveryDistanceKm,
+        payoutSar: rawOrder.payoutSar ?? 18,
+        detectedAt: new Date(rawOrder.detectedAt || Date.now()),
+        status: rawOrder.status === 'accepted' ? 'accepted' : 'rejected',
+        actionMode: rawOrder.actionMode,
+        rejectionReason: rawOrder.rejectionReason,
+        autoAccepted: Boolean(rawOrder.autoAccepted),
+      };
+      setOrders((prev) => [mapped, ...prev.filter((x) => x.id !== mapped.id)].slice(0, 100));
     };
 
     return () => {
       window.onLocateGoNativeSync = undefined;
+      window.onLocateGoDecisionLogged = undefined;
     };
   }, [deviceId]);
 
@@ -822,11 +909,16 @@ export default function App() {
       isMonitoringScreen: nextRunning,
     }));
 
-    const nextSettings = { ...settings, autoAccept: nextRunning };
-    setSettings(nextSettings);
-    try {
-      localStorage.setItem('locatego_settings', JSON.stringify(nextSettings));
-    } catch {}
+    const hasAnyRuleActive = Boolean(settings.autoAccept || settings.autoReject || settings.testMode);
+    const nextSettings = nextRunning && !hasAnyRuleActive
+      ? { ...settings, autoAccept: true }
+      : settings;
+    if (nextSettings !== settings) {
+      setSettings(nextSettings);
+      try {
+        localStorage.setItem('locatego_settings', JSON.stringify(nextSettings));
+      } catch {}
+    }
 
     // If running in Android App, notify native layer & sync latest distance limits
     const bridge = getNativeBridge();
@@ -1023,8 +1115,9 @@ export default function App() {
       const deliveryLimit = settings.maxDistanceKm ?? 3.0;
       const pickupLimit = settings.maxPickupDistanceKm ?? 1.5;
 
-      const isDeliveryOk = deliveryDist <= deliveryLimit;
-      const isPickupOk = pickupDist <= pickupLimit;
+      const distanceRuleOn = settings.distanceRuleEnabled !== false;
+      const isDeliveryOk = !distanceRuleOn || deliveryDist <= deliveryLimit;
+      const isPickupOk = !distanceRuleOn || pickupDist <= pickupLimit;
 
       let isAccepted = true;
       let rejectionReason: string | undefined = undefined;
@@ -1056,8 +1149,13 @@ export default function App() {
         payoutSar: payout,
         detectedAt: new Date(),
         status: isAccepted ? 'accepted' : 'rejected',
+        actionMode: settings.testMode
+          ? (isAccepted ? 'test_accepted' : 'test_rejected')
+          : isAccepted
+            ? 'auto_accepted'
+            : (settings.autoReject ? 'auto_rejected' : 'skipped'),
         rejectionReason,
-        autoAccepted: isAccepted && settings.autoAccept,
+        autoAccepted: isAccepted && settings.autoAccept && !settings.testMode,
       };
 
       setOrders((prev) => [fallbackOrder, ...prev]);
@@ -1069,14 +1167,17 @@ export default function App() {
         }
       }
     },
-    [status.isRunning, settings.maxDistanceKm, settings.maxPickupDistanceKm, settings.minPayoutSar, settings.autoAccept, soundEnabled, deviceId]
+    [status.isRunning, settings.maxDistanceKm, settings.maxPickupDistanceKm, settings.distanceRuleEnabled, settings.autoReject, settings.testMode, settings.minPayoutSar, settings.autoAccept, soundEnabled, deviceId]
   );
 
-  // Clear orders from server for this device
+  // Clear orders from server & native Android cache for this device
   const handleClearOrders = async () => {
     setOrders([]);
     try {
       localStorage.removeItem('locatego_recent_orders');
+    } catch {}
+    try {
+      getNativeBridge()?.clearLocalOrders?.();
     } catch {}
     try {
       await fetch(`/api/orders?deviceId=${encodeURIComponent(deviceId)}`, {
@@ -1193,10 +1294,14 @@ export default function App() {
         {/* 1. Main Screen matching Video 2: LocateHelperDashboard */}
         <LocateHelperDashboard
           status={status}
+          settings={settings}
           lang={currentLang}
           onLanguageChange={setCurrentLang}
           onTogglePower={handleTogglePower}
           onOpenAssistantModal={() => setShowAssistantModal(true)}
+          onOpenOrdersLog={() => setShowAdvancedTools(true)}
+          onToggleFloatingOverlay={() => getNativeBridge()?.toggleFloatingOverlay?.()}
+          isNativeAndroid={isRunningInAndroidApp()}
           onLogout={() => {
             handleEmergencyTermination('user_logout', currentLang === 'ar' ? 'تم تسجيل الخروج بنجاح' : 'Logged out successfully');
           }}

@@ -1,14 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { Play, Square, Key, Calendar, Clock, ChevronDown, ChevronUp, Radio } from 'lucide-react';
-import { LocateGoStatus } from '../types';
+import { LocateGoSettings, LocateGoStatus } from '../types';
 import { Language, translations } from '../utils/i18n';
 
 interface LocateHelperDashboardProps {
   status: LocateGoStatus;
+  settings?: LocateGoSettings;
   lang: Language;
   onLanguageChange: (lang: Language) => void;
   onTogglePower: () => void;
   onOpenAssistantModal: () => void;
+  onOpenOrdersLog?: () => void;
+  onToggleFloatingOverlay?: () => void;
+  isNativeAndroid?: boolean;
   onLogout: () => void;
   subscriptionDate?: string;
   expiryDate?: string;
@@ -43,10 +47,14 @@ function getExpiryTimestamp(expiryIso?: string, expiryDate?: string, remainingHo
 
 export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
   status,
+  settings,
   lang,
   onLanguageChange,
   onTogglePower,
   onOpenAssistantModal,
+  onOpenOrdersLog,
+  onToggleFloatingOverlay,
+  isNativeAndroid = false,
   onLogout,
   subscriptionDate,
   expiryDate,
@@ -258,6 +266,65 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
               {lang === 'ar' ? 'تفعيل الآن ⚡' : 'Enable ⚡'}
             </span>
           </button>
+        )}
+
+        {/* ACTIVE AUTOMATION SUMMARY BAR (بدون تغيير التصميم) */}
+        {settings && (
+          <div className="w-full mb-4 p-3 rounded-2xl bg-[#151e36]/80 border border-slate-700/60 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <span className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
+                settings.autoAccept
+                  ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40'
+                  : 'bg-slate-800/80 text-slate-400 border-slate-700'
+              }`}>
+                {settings.autoAccept ? '✅ قبول تلقائي' : 'قبول: إيقاف'}
+              </span>
+              <span className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
+                settings.autoReject
+                  ? 'bg-rose-950/70 text-rose-300 border-rose-500/40'
+                  : 'bg-slate-800/80 text-slate-400 border-slate-700'
+              }`}>
+                {settings.autoReject ? '🚫 رفض تلقائي' : 'رفض: إيقاف'}
+              </span>
+              {settings.testMode && (
+                <span className="px-2 py-0.5 rounded-lg font-bold text-[10px] bg-amber-950/80 text-amber-300 border border-amber-500/50">
+                  🧪 وضع الاختبار (بدون نقر)
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded-lg font-bold text-[10px] bg-cyan-950/70 text-cyan-300 border border-cyan-500/30 font-mono">
+                {settings.distanceRuleEnabled === false
+                  ? 'قاعدة المسافة: غير مفعلة'
+                  : `مطعم ≤ ${(settings.maxPickupDistanceKm ?? 1.5).toFixed(1)} كم • عميل ≤ ${settings.maxDistanceKm.toFixed(1)} كم`}
+              </span>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onOpenAssistantModal}
+                className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-cyan-300 text-[11px] font-bold cursor-pointer"
+              >
+                ⚙️ القواعد والمسافات
+              </button>
+              {isNativeAndroid && onToggleFloatingOverlay && (
+                <button
+                  type="button"
+                  onClick={onToggleFloatingOverlay}
+                  className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-emerald-300 text-[11px] font-bold cursor-pointer"
+                >
+                  🫧 {status.isOverlayActive ? 'إخفاء النافذة العائمة' : 'إظهار النافذة العائمة'}
+                </button>
+              )}
+              {onOpenOrdersLog && (
+                <button
+                  type="button"
+                  onClick={onOpenOrdersLog}
+                  className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-200 text-[11px] font-bold cursor-pointer"
+                >
+                  📋 سجل القرارات ({status.totalScanned})
+                </button>
+              )}
+            </div>
+          </div>
         )}
 
         {/* ACTION BUTTON 1: Large Green "Start Locate Helper" */}

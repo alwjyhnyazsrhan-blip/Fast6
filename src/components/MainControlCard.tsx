@@ -217,7 +217,7 @@ export const MainControlCard: React.FC<MainControlCardProps> = ({
                 <p className="text-[11px] text-slate-400">تحكم مستقل بمسافة الاستلام ومسافة التوصيل</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5 cursor-pointer select-none bg-slate-900/80 px-2.5 py-1 rounded-lg border border-slate-800">
                 <span className="text-slate-300 text-[11px] font-semibold">قبول تلقائي:</span>
                 <input
@@ -228,6 +228,28 @@ export const MainControlCard: React.FC<MainControlCardProps> = ({
                   className="sr-only peer"
                 />
                 <div className="w-7 h-4 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-teal-500 relative"></div>
+              </label>
+
+              <label className="flex items-center gap-1.5 cursor-pointer select-none bg-slate-900/80 px-2.5 py-1 rounded-lg border border-slate-800">
+                <span className="text-rose-300 text-[11px] font-semibold">رفض تلقائي:</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoReject ?? false}
+                  onChange={(e) => onUpdateSettings({ autoReject: e.target.checked })}
+                  className="sr-only peer"
+                />
+                <div className="w-7 h-4 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-rose-500 relative"></div>
+              </label>
+
+              <label className="flex items-center gap-1.5 cursor-pointer select-none bg-slate-900/80 px-2.5 py-1 rounded-lg border border-slate-800">
+                <span className="text-amber-300 text-[11px] font-semibold">وضع الاختبار:</span>
+                <input
+                  type="checkbox"
+                  checked={settings.testMode ?? false}
+                  onChange={(e) => onUpdateSettings({ testMode: e.target.checked })}
+                  className="sr-only peer"
+                />
+                <div className="w-7 h-4 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-amber-500 relative"></div>
               </label>
             </div>
           </div>
@@ -337,75 +359,42 @@ export const MainControlCard: React.FC<MainControlCardProps> = ({
           </div>
         </div>
 
-        {/* 3. سرعة السحب & فاصل النقرات المتتالية (طراز مساعد لوكيت L.H) */}
+        {/* 3. تفعيل قاعدة المسافة & السرعة الموحدة الفائقة */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {/* سرعة السحب */}
-          <div className="p-3.5 bg-[#090d16] rounded-xl border border-indigo-500/30 text-center">
-            <h4 className="text-xs font-bold text-slate-200 mb-1">سرعة السحب</h4>
-            <div className="text-lg font-mono font-extrabold text-cyan-400 my-0.5">
-              {settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55} ms
+          {/* تفعيل قاعدة المسافة */}
+          <div className="p-3.5 bg-[#090d16] rounded-xl border border-indigo-500/30 flex items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold text-slate-200">تفعيل قاعدة المسافة</h4>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                اعتماد مسافة المطعم والعميل معاً كشرط للقبول أو الرفض
+              </p>
             </div>
-            <div className="grid grid-cols-4 gap-1 my-1.5">
-              {[25, 35, 45, 55, 70, 80, 90, 120].map((preset) => (
-                <button
-                  key={preset}
-                  onClick={() => onUpdateSettings({ swipeSpeedMs: preset })}
-                  className={`py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                    (settings.swipeSpeedMs && settings.swipeSpeedMs >= 25 ? settings.swipeSpeedMs : 55) === preset
-                      ? 'bg-cyan-500 text-slate-950 font-bold shadow-sm'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-            <p className="text-[10px] text-slate-400">
-              55ms (خاطف ومستقر) | 25 – 120ms – سحبة واحدة فورية للشاشة الأولى فقط
-            </p>
-          </div>
-
-          {/* فاصل النقرات المتتالية */}
-          <div className="p-3.5 bg-[#090d16] rounded-xl border border-indigo-500/30 flex flex-col justify-between">
-            <h4 className="text-xs font-bold text-slate-200 text-center">
-              فاصل النقرات المتتالية | Repeated-tap Interval
-            </h4>
-            <div className="flex items-center justify-between text-[11px] text-slate-300 my-1.5">
-              <span>تفعيل القيمة المخصصة</span>
-              <button
-                onClick={() =>
-                  onUpdateSettings({ enableCustomInterval: !(settings.enableCustomInterval ?? false) })
-                }
-                type="button"
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors ${
-                  settings.enableCustomInterval ? 'bg-cyan-500' : 'bg-slate-700'
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white transition ${
-                    settings.enableCustomInterval ? 'translate-x-0' : '-translate-x-4'
-                  }`}
-                />
-              </button>
-            </div>
-            <div className="flex items-center justify-center gap-1.5 dir-ltr">
-              <input
-                type="number"
-                min={5}
-                max={1000}
-                disabled={!settings.enableCustomInterval}
-                value={settings.tapIntervalMs ?? 10}
-                onChange={(e) =>
-                  onUpdateSettings({ tapIntervalMs: Math.max(5, Math.min(1000, Number(e.target.value))) })
-                }
-                className={`w-18 h-7 text-center rounded-lg font-mono font-bold text-xs border ${
-                  settings.enableCustomInterval
-                    ? 'bg-[#0e152a] text-cyan-300 border-cyan-500/50'
-                    : 'bg-slate-800/60 text-slate-500 border-slate-700 cursor-not-allowed'
+            <button
+              onClick={() =>
+                onUpdateSettings({ distanceRuleEnabled: !(settings.distanceRuleEnabled ?? true) })
+              }
+              type="button"
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors ${
+                (settings.distanceRuleEnabled ?? true) ? 'bg-cyan-500' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                  (settings.distanceRuleEnabled ?? true) ? 'translate-x-0' : '-translate-x-5'
                 }`}
               />
-              <span className="text-[10px] text-slate-400 font-mono">ms (5-1000)</span>
-            </div>
+            </button>
+          </div>
+
+          {/* السرعة الموحدة الفائقة */}
+          <div className="p-3.5 bg-[#090d16] rounded-xl border border-cyan-500/30 text-center flex flex-col justify-center">
+            <h4 className="text-xs font-bold text-cyan-300 mb-1 flex items-center justify-center gap-1">
+              <Zap className="w-3.5 h-3.5" />
+              <span>السرعة الموحدة الفائقة (تلقائي)</span>
+            </h4>
+            <p className="text-[10px] text-slate-400 leading-relaxed">
+              تعمل تلقائياً بأسرع استجابة مضمونة حسب شاشة الجهاز (60/90/120Hz) للشاشة الأولى فقط
+            </p>
           </div>
         </div>
 

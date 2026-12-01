@@ -20,6 +20,8 @@ export interface LocateGoNativeInterface {
   stopAllServices?(): boolean;
   isVipLicensed?(): boolean;
   setVipLicensed?(licensed: boolean): boolean;
+  getLocalOrdersJson?(): string;
+  clearLocalOrders?(): boolean;
 }
 
 declare global {
@@ -33,7 +35,14 @@ declare global {
       isAccessibilityEnabled?: boolean;
       lat: number;
       lng: number;
+      autoAccept?: boolean;
+      autoReject?: boolean;
+      testMode?: boolean;
+      distanceRuleEnabled?: boolean;
+      maxPickupDistanceKm?: number;
+      maxDistanceKm?: number;
     }) => void;
+    onLocateGoDecisionLogged?: (order: any) => void;
   }
 }
 
