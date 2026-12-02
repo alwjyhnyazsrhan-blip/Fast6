@@ -18,6 +18,11 @@ import org.json.JSONObject
  */
 class LocateGoNativeBridge(private val activity: MainActivity) {
 
+    companion object {
+        @Volatile
+        var lastWebSettingsSaveElapsedMs: Long = 0L
+    }
+
     private val prefs = activity.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
 
     /**
@@ -53,49 +58,50 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         return try {
             val json = JSONObject(settingsJsonStr)
             val editor = prefs.edit()
-            if (json.has("maxDistanceKm")) {
+            if (json.has("maxDistanceKm") && !json.isNull("maxDistanceKm")) {
                 editor.putFloat("max_distance_km", json.getDouble("maxDistanceKm").toFloat())
             }
-            if (json.has("maxPickupDistanceKm")) {
+            if (json.has("maxPickupDistanceKm") && !json.isNull("maxPickupDistanceKm")) {
                 editor.putFloat("max_pickup_distance_km", json.getDouble("maxPickupDistanceKm").toFloat())
             }
-            if (json.has("autoAccept")) {
+            if (json.has("autoAccept") && !json.isNull("autoAccept")) {
                 editor.putBoolean("auto_accept", json.getBoolean("autoAccept"))
             }
-            if (json.has("autoReject")) {
+            if (json.has("autoReject") && !json.isNull("autoReject")) {
                 editor.putBoolean("auto_reject", json.getBoolean("autoReject"))
             }
-            if (json.has("testMode")) {
+            if (json.has("testMode") && !json.isNull("testMode")) {
                 editor.putBoolean("test_mode", json.getBoolean("testMode"))
             }
-            if (json.has("distanceRuleEnabled")) {
+            if (json.has("distanceRuleEnabled") && !json.isNull("distanceRuleEnabled")) {
                 editor.putBoolean("distance_rule_enabled", json.getBoolean("distanceRuleEnabled"))
             }
-            if (json.has("soundAlerts")) {
+            if (json.has("soundAlerts") && !json.isNull("soundAlerts")) {
                 editor.putBoolean("sound_alerts", json.getBoolean("soundAlerts"))
             }
-            if (json.has("minPayoutSar")) {
+            if (json.has("minPayoutSar") && !json.isNull("minPayoutSar")) {
                 editor.putFloat("min_payout_sar", json.getDouble("minPayoutSar").toFloat())
             }
-            if (json.has("vibrationFeedback")) {
+            if (json.has("vibrationFeedback") && !json.isNull("vibrationFeedback")) {
                 editor.putBoolean("vibration_feedback", json.getBoolean("vibrationFeedback"))
             }
-            if (json.has("swipeSpeedMs")) {
+            if (json.has("swipeSpeedMs") && !json.isNull("swipeSpeedMs")) {
                 editor.putInt("swipe_speed_ms", json.getInt("swipeSpeedMs").coerceIn(25, 500))
             }
-            if (json.has("tapIntervalMs")) {
+            if (json.has("tapIntervalMs") && !json.isNull("tapIntervalMs")) {
                 editor.putInt("tap_interval_ms", json.getInt("tapIntervalMs").coerceIn(5, 1000))
             }
-            if (json.has("enableCustomInterval")) {
+            if (json.has("enableCustomInterval") && !json.isNull("enableCustomInterval")) {
                 editor.putBoolean("enable_custom_interval", json.getBoolean("enableCustomInterval"))
             }
-            if (json.has("orderCardLanguage")) {
+            if (json.has("orderCardLanguage") && !json.isNull("orderCardLanguage")) {
                 editor.putString("order_card_language", json.getString("orderCardLanguage"))
             }
-            if (json.has("renderUrl")) {
+            if (json.has("renderUrl") && !json.isNull("renderUrl")) {
                 val cleanUrl = json.getString("renderUrl").trim()
                 editor.putString("render_url", cleanUrl)
             }
+            lastWebSettingsSaveElapsedMs = android.os.SystemClock.elapsedRealtime()
             editor.commit()
             LocateGoAccessibilityService.syncFromPreferences(activity)
             true

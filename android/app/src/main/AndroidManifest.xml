@@ -65,7 +65,7 @@
         <!-- واجهة التحكم الرئيسية لتطبيق Locate Go -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTop"

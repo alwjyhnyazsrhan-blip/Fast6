@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { MainControlCard } from './components/MainControlCard';
 import { LiveStatusIndicator } from './components/LiveStatusIndicator';
@@ -201,6 +201,17 @@ export default function App() {
   const [lastHeartbeatAt, setLastHeartbeatAt] = useState<number | null>(null);
   const [remainingHours, setRemainingHours] = useState<number | null>(null);
 
+  const settingsRef = useRef<LocateGoSettings>(settings);
+  settingsRef.current = settings;
+  const lastLocalSettingsEditAtRef = useRef<number>(0);
+  const hasLocalSettingsModificationRef = useRef<boolean>((() => {
+    try {
+      return Boolean(localStorage.getItem('locatego_settings'));
+    } catch {
+      return false;
+    }
+  })());
+
   // تحميل إشعار الإيقاف إن وجد لعرضه على المندوب
   useEffect(() => {
     try {
@@ -222,9 +233,6 @@ export default function App() {
         const hasValidLicense = !termination && Boolean(savedCode && savedExpiry && new Date(savedExpiry).getTime() > Date.now());
         if (typeof bridge.setVipLicensed === 'function') {
           bridge.setVipLicensed(hasValidLicense);
-        }
-        if (typeof bridge.saveSettings === 'function') {
-          bridge.saveSettings(JSON.stringify(settings));
         }
         if (hasValidLicense && status.isRunning && typeof bridge.setTrackingActive === 'function') {
           bridge.setTrackingActive(true);
@@ -558,25 +566,34 @@ export default function App() {
           }
         }
 
-        const rawSettings = bridge.getSettingsJson();
-        if (rawSettings) {
-          const parsed = JSON.parse(rawSettings);
-          setSettings((prev) => ({
-            ...prev,
-            maxDistanceKm: parsed.maxDistanceKm ?? prev.maxDistanceKm,
-            maxPickupDistanceKm: parsed.maxPickupDistanceKm ?? prev.maxPickupDistanceKm ?? 1.5,
-            autoAccept: parsed.autoAccept ?? prev.autoAccept,
-            autoReject: parsed.autoReject ?? prev.autoReject ?? false,
-            testMode: parsed.testMode ?? prev.testMode ?? false,
-            distanceRuleEnabled: parsed.distanceRuleEnabled ?? prev.distanceRuleEnabled ?? true,
-            soundAlerts: parsed.soundAlerts ?? prev.soundAlerts,
-            minPayoutSar: parsed.minPayoutSar ?? prev.minPayoutSar,
-            vibrationFeedback: parsed.vibrationFeedback ?? prev.vibrationFeedback,
-            swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : (prev.swipeSpeedMs ?? 25),
-            tapIntervalMs: parsed.tapIntervalMs ?? prev.tapIntervalMs ?? 10,
-            enableCustomInterval: parsed.enableCustomInterval ?? prev.enableCustomInterval ?? false,
-            orderCardLanguage: parsed.orderCardLanguage ?? prev.orderCardLanguage ?? 'ar',
-          }));
+        if (Date.now() - lastLocalSettingsEditAtRef.current > 2500) {
+          const rawSettings = bridge.getSettingsJson();
+          if (rawSettings) {
+            const parsed = JSON.parse(rawSettings);
+            setSettings((prev) => {
+              const merged: LocateGoSettings = {
+                ...prev,
+                maxDistanceKm: parsed.maxDistanceKm ?? prev.maxDistanceKm,
+                maxPickupDistanceKm: parsed.maxPickupDistanceKm ?? prev.maxPickupDistanceKm ?? 1.5,
+                autoAccept: parsed.autoAccept ?? prev.autoAccept,
+                autoReject: parsed.autoReject ?? prev.autoReject ?? false,
+                testMode: parsed.testMode ?? prev.testMode ?? false,
+                distanceRuleEnabled: parsed.distanceRuleEnabled ?? prev.distanceRuleEnabled ?? true,
+                soundAlerts: parsed.soundAlerts ?? prev.soundAlerts,
+                minPayoutSar: parsed.minPayoutSar ?? prev.minPayoutSar,
+                vibrationFeedback: parsed.vibrationFeedback ?? prev.vibrationFeedback,
+                swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : (prev.swipeSpeedMs ?? 25),
+                tapIntervalMs: parsed.tapIntervalMs ?? prev.tapIntervalMs ?? 10,
+                enableCustomInterval: parsed.enableCustomInterval ?? prev.enableCustomInterval ?? false,
+                orderCardLanguage: parsed.orderCardLanguage ?? prev.orderCardLanguage ?? 'ar',
+              };
+              settingsRef.current = merged;
+              try {
+                localStorage.setItem('locatego_settings', JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
+          }
         }
 
         if (typeof bridge.getLocalOrdersJson === 'function') {
@@ -653,13 +670,15 @@ export default function App() {
           updatedAt: new Date().toISOString(),
         } : prev.driverLocation,
       }));
+      const recentlyEditedLocally = Date.now() - lastLocalSettingsEditAtRef.current < 2500;
       if (
-        typeof nativeState.autoAccept === 'boolean' ||
-        typeof nativeState.autoReject === 'boolean' ||
-        typeof nativeState.testMode === 'boolean' ||
-        typeof nativeState.distanceRuleEnabled === 'boolean' ||
-        typeof nativeState.maxPickupDistanceKm === 'number' ||
-        typeof nativeState.maxDistanceKm === 'number'
+        !recentlyEditedLocally &&
+        (typeof nativeState.autoAccept === 'boolean' ||
+          typeof nativeState.autoReject === 'boolean' ||
+          typeof nativeState.testMode === 'boolean' ||
+          typeof nativeState.distanceRuleEnabled === 'boolean' ||
+          typeof nativeState.maxPickupDistanceKm === 'number' ||
+          typeof nativeState.maxDistanceKm === 'number')
       ) {
         setSettings((prev) => {
           const synced: LocateGoSettings = {
@@ -671,6 +690,7 @@ export default function App() {
             maxPickupDistanceKm: nativeState.maxPickupDistanceKm ?? prev.maxPickupDistanceKm,
             maxDistanceKm: nativeState.maxDistanceKm ?? prev.maxDistanceKm,
           };
+          settingsRef.current = synced;
           try {
             localStorage.setItem('locatego_settings', JSON.stringify(synced));
           } catch {}
@@ -756,8 +776,19 @@ export default function App() {
           acceptanceRate: data.stats?.acceptanceRate,
           totalEarningsSar: data.stats?.totalEarningsSar,
         }));
-        if (data.settings) {
+        const hasNativeBridge = Boolean(getNativeBridge());
+        const recentlyEdited = Date.now() - lastLocalSettingsEditAtRef.current < 15000;
+        if (
+          data.settings &&
+          !hasNativeBridge &&
+          !recentlyEdited &&
+          !hasLocalSettingsModificationRef.current
+        ) {
+          settingsRef.current = data.settings;
           setSettings(data.settings);
+          try {
+            localStorage.setItem('locatego_settings', JSON.stringify(data.settings));
+          } catch {}
         }
       }
     } catch {
@@ -909,11 +940,13 @@ export default function App() {
       isMonitoringScreen: nextRunning,
     }));
 
-    const hasAnyRuleActive = Boolean(settings.autoAccept || settings.autoReject || settings.testMode);
+    const latestSettings = settingsRef.current;
+    const hasAnyRuleActive = Boolean(latestSettings.autoAccept || latestSettings.autoReject || latestSettings.testMode);
     const nextSettings = nextRunning && !hasAnyRuleActive
-      ? { ...settings, autoAccept: true }
-      : settings;
-    if (nextSettings !== settings) {
+      ? { ...latestSettings, autoAccept: true }
+      : latestSettings;
+    if (nextSettings !== latestSettings) {
+      settingsRef.current = nextSettings;
       setSettings(nextSettings);
       try {
         localStorage.setItem('locatego_settings', JSON.stringify(nextSettings));
@@ -963,19 +996,25 @@ export default function App() {
   // ----------------------------------------------------
   // 4. Update Settings (Synced with Server & Android SharedPreferences)
   // ----------------------------------------------------
-  const handleUpdateMaxDistance = async (km: number) => {
-    setSettings((prev) => {
-      const updated = { ...prev, maxDistanceKm: km };
+  const applyLocalSettingsUpdate = useCallback((newSettings: Partial<LocateGoSettings>): LocateGoSettings => {
+    lastLocalSettingsEditAtRef.current = Date.now();
+    hasLocalSettingsModificationRef.current = true;
+    const updated: LocateGoSettings = { ...settingsRef.current, ...newSettings };
+    settingsRef.current = updated;
+    setSettings(updated);
+    try {
+      localStorage.setItem('locatego_settings', JSON.stringify(updated));
+    } catch {}
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.saveSettings === 'function') {
       try {
-        localStorage.setItem('locatego_settings', JSON.stringify(updated));
-      } catch {}
-      const bridge = getNativeBridge();
-      if (bridge) {
         bridge.saveSettings(JSON.stringify(updated));
-      }
-      return updated;
-    });
+      } catch {}
+    }
+    return updated;
+  }, []);
 
+  const syncSettingsToServer = useCallback(async (payload: Partial<LocateGoSettings>) => {
     try {
       await fetch('/api/settings', {
         method: 'POST',
@@ -983,65 +1022,26 @@ export default function App() {
           'Content-Type': 'application/json',
           'X-Device-Id': deviceId,
         },
-        body: JSON.stringify({ maxDistanceKm: km, deviceId }),
+        body: JSON.stringify({ ...payload, deviceId }),
       });
     } catch {
       // Keep local
     }
+  }, [deviceId]);
+
+  const handleUpdateMaxDistance = async (km: number) => {
+    const updated = applyLocalSettingsUpdate({ maxDistanceKm: km });
+    await syncSettingsToServer({ maxDistanceKm: updated.maxDistanceKm });
   };
 
   const handleUpdateMaxPickupDistance = async (km: number) => {
-    setSettings((prev) => {
-      const updated = { ...prev, maxPickupDistanceKm: km };
-      try {
-        localStorage.setItem('locatego_settings', JSON.stringify(updated));
-      } catch {}
-      const bridge = getNativeBridge();
-      if (bridge) {
-        bridge.saveSettings(JSON.stringify(updated));
-      }
-      return updated;
-    });
-
-    try {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Device-Id': deviceId,
-        },
-        body: JSON.stringify({ maxPickupDistanceKm: km, deviceId }),
-      });
-    } catch {
-      // Keep local
-    }
+    const updated = applyLocalSettingsUpdate({ maxPickupDistanceKm: km });
+    await syncSettingsToServer({ maxPickupDistanceKm: updated.maxPickupDistanceKm });
   };
 
   const handleUpdateSettings = async (newSettings: Partial<LocateGoSettings>) => {
-    setSettings((prev) => {
-      const updated = { ...prev, ...newSettings };
-      try {
-        localStorage.setItem('locatego_settings', JSON.stringify(updated));
-      } catch {}
-      const bridge = getNativeBridge();
-      if (bridge) {
-        bridge.saveSettings(JSON.stringify(updated));
-      }
-      return updated;
-    });
-
-    try {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Device-Id': deviceId,
-        },
-        body: JSON.stringify({ ...newSettings, deviceId }),
-      });
-    } catch {
-      // Keep local
-    }
+    const updated = applyLocalSettingsUpdate(newSettings);
+    await syncSettingsToServer(updated);
   };
 
   // ----------------------------------------------------

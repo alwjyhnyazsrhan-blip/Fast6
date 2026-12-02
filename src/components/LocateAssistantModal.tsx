@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Check } from 'lucide-react';
 import { LocateGoSettings, LocateGoStatus } from '../types';
 import { Language, translations } from '../utils/i18n';
@@ -28,31 +28,51 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
 }) => {
   const t = translations[lang];
   const [saveToast, setSaveToast] = useState<boolean>(false);
+  const [draft, setDraft] = useState<LocateGoSettings>(settings);
+  const draftRef = useRef<LocateGoSettings>(settings);
+  const lastLocalEditAtRef = useRef<number>(0);
 
-  const isAutoAcceptActive = settings.autoAccept;
-  const isAutoRejectActive = settings.autoReject ?? false;
-  const isTestModeActive = settings.testMode ?? false;
-  const isDistanceRuleEnabled = settings.distanceRuleEnabled ?? true;
-  const currentPickupKm = settings.maxPickupDistanceKm ?? 1.5;
-  const currentDeliveryKm = settings.maxDistanceKm ?? 3.0;
-  const currentCardLang = settings.orderCardLanguage ?? lang;
+  useEffect(() => {
+    if (Date.now() - lastLocalEditAtRef.current > 2500) {
+      draftRef.current = settings;
+      setDraft(settings);
+    }
+  }, [settings]);
+
+  const commitDraftPatch = (patch: Partial<LocateGoSettings>) => {
+    lastLocalEditAtRef.current = Date.now();
+    const nextDraft: LocateGoSettings = { ...draftRef.current, ...patch };
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    onUpdateSettings(patch);
+  };
+
+  const isAutoAcceptActive = draft.autoAccept;
+  const isAutoRejectActive = draft.autoReject ?? false;
+  const isTestModeActive = draft.testMode ?? false;
+  const isDistanceRuleEnabled = draft.distanceRuleEnabled ?? true;
+  const currentPickupKm = draft.maxPickupDistanceKm ?? 1.5;
+  const currentDeliveryKm = draft.maxDistanceKm ?? 3.0;
+  const currentCardLang = draft.orderCardLanguage ?? lang;
 
   const handleAdjustPickup = (delta: number) => {
-    const next = Math.max(0.2, Math.min(25, Math.round((currentPickupKm + delta) * 10) / 10));
-    onUpdateSettings({ maxPickupDistanceKm: next });
+    const base = draftRef.current.maxPickupDistanceKm ?? 1.5;
+    const next = Math.max(0.2, Math.min(25, Math.round((base + delta) * 10) / 10));
+    commitDraftPatch({ maxPickupDistanceKm: next });
   };
 
   const handleAdjustDelivery = (delta: number) => {
-    const next = Math.max(0.5, Math.min(25, Math.round((currentDeliveryKm + delta) * 10) / 10));
-    onUpdateSettings({ maxDistanceKm: next });
+    const base = draftRef.current.maxDistanceKm ?? 3.0;
+    const next = Math.max(0.5, Math.min(25, Math.round((base + delta) * 10) / 10));
+    commitDraftPatch({ maxDistanceKm: next });
   };
 
   const handleCardLangChange = (selectedLang: 'ar' | 'en') => {
-    onUpdateSettings({ orderCardLanguage: selectedLang });
+    commitDraftPatch({ orderCardLanguage: selectedLang });
   };
 
   const handleResetDefaults = () => {
-    onUpdateSettings({
+    commitDraftPatch({
       autoAccept: true,
       autoReject: false,
       testMode: false,
@@ -64,14 +84,15 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
   };
 
   const handleSaveSettings = () => {
-    onUpdateSettings({
-      maxPickupDistanceKm: currentPickupKm,
-      maxDistanceKm: currentDeliveryKm,
-      autoAccept: isAutoAcceptActive,
-      autoReject: isAutoRejectActive,
-      testMode: isTestModeActive,
-      distanceRuleEnabled: isDistanceRuleEnabled,
-      orderCardLanguage: currentCardLang,
+    const current = draftRef.current;
+    commitDraftPatch({
+      maxPickupDistanceKm: current.maxPickupDistanceKm ?? 1.5,
+      maxDistanceKm: current.maxDistanceKm ?? 3.0,
+      autoAccept: current.autoAccept,
+      autoReject: current.autoReject ?? false,
+      testMode: current.testMode ?? false,
+      distanceRuleEnabled: current.distanceRuleEnabled ?? true,
+      orderCardLanguage: current.orderCardLanguage ?? lang,
       swipeSpeedMs: 25,
     });
     // Show green toast
@@ -199,7 +220,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
               <p className="text-[11px] text-slate-300/80">{t.autoAcceptToggleDesc}</p>
             </div>
             <button
-              onClick={() => onUpdateSettings({ autoAccept: !isAutoAcceptActive })}
+              onClick={() => commitDraftPatch({ autoAccept: !draftRef.current.autoAccept })}
               type="button"
               className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
                 isAutoAcceptActive
@@ -224,7 +245,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
               <p className="text-[11px] text-slate-300/80">{t.autoRejectToggleDesc}</p>
             </div>
             <button
-              onClick={() => onUpdateSettings({ autoReject: !isAutoRejectActive })}
+              onClick={() => commitDraftPatch({ autoReject: !(draftRef.current.autoReject ?? false) })}
               type="button"
               className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
                 isAutoRejectActive
@@ -249,7 +270,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
               <p className="text-[11px] text-slate-300/80">{t.testModeToggleDesc}</p>
             </div>
             <button
-              onClick={() => onUpdateSettings({ testMode: !isTestModeActive })}
+              onClick={() => commitDraftPatch({ testMode: !(draftRef.current.testMode ?? false) })}
               type="button"
               className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
                 isTestModeActive
@@ -275,7 +296,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
             <p className="text-[11px] text-slate-300/80">{t.distanceRuleToggleDesc}</p>
           </div>
           <button
-            onClick={() => onUpdateSettings({ distanceRuleEnabled: !isDistanceRuleEnabled })}
+            onClick={() => commitDraftPatch({ distanceRuleEnabled: !(draftRef.current.distanceRuleEnabled ?? true) })}
             type="button"
             className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
               isDistanceRuleEnabled

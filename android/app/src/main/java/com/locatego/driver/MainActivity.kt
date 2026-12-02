@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var bridge: LocateGoNativeBridge
     private lateinit var renderClient: RenderApiClient
+    private var syncWebJob: kotlinx.coroutines.Job? = null
 
     private val nativeEventsReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -428,8 +429,10 @@ class MainActivity : AppCompatActivity() {
      * إرسال حالة النظام والموقع الجغرافي الحي مباشرة إلى واجهة React داخل الـ WebView
      */
     fun syncStateToWeb() {
-        lifecycleScope.launch {
+        syncWebJob?.cancel()
+        syncWebJob = lifecycleScope.launch {
             delay(300)
+            if (!::webView.isInitialized) return@launch
             val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
             val isLicensed = isVipLicensed()
             val helperActive = prefs.getBoolean("helper_active", prefs.getBoolean("auto_accept", false))
@@ -438,12 +441,26 @@ class MainActivity : AppCompatActivity() {
             val isAccessibility = isAccessibilityServiceEnabled()
             val lat = LocationTrackingService.currentLatitude ?: 0.0
             val lng = LocationTrackingService.currentLongitude ?: 0.0
-            val autoAccept = prefs.getBoolean("auto_accept", true)
-            val autoReject = prefs.getBoolean("auto_reject", false)
-            val testMode = prefs.getBoolean("test_mode", false)
-            val distanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
-            val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
-            val deliveryKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
+            val justSavedFromWeb = (android.os.SystemClock.elapsedRealtime() - LocateGoNativeBridge.lastWebSettingsSaveElapsedMs) < 2000L
+
+            val settingsFields = if (justSavedFromWeb) {
+                ""
+            } else {
+                val autoAccept = prefs.getBoolean("auto_accept", true)
+                val autoReject = prefs.getBoolean("auto_reject", false)
+                val testMode = prefs.getBoolean("test_mode", false)
+                val distanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
+                val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
+                val deliveryKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
+                """
+                        ,autoAccept: $autoAccept,
+                        autoReject: $autoReject,
+                        testMode: $testMode,
+                        distanceRuleEnabled: $distanceRuleEnabled,
+                        maxPickupDistanceKm: $pickupKm,
+                        maxDistanceKm: $deliveryKm
+                """.trimIndent()
+            }
 
             val jsCode = """
                 if (window.onLocateGoNativeSync) {
@@ -454,13 +471,8 @@ class MainActivity : AppCompatActivity() {
                         isOverlayShowing: $isOverlay,
                         isAccessibilityEnabled: $isAccessibility,
                         lat: $lat,
-                        lng: $lng,
-                        autoAccept: $autoAccept,
-                        autoReject: $autoReject,
-                        testMode: $testMode,
-                        distanceRuleEnabled: $distanceRuleEnabled,
-                        maxPickupDistanceKm: $pickupKm,
-                        maxDistanceKm: $deliveryKm
+                        lng: $lng
+                        $settingsFields
                     });
                 }
             """.trimIndent()

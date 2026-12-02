@@ -52,6 +52,7 @@ class FloatingOverlayService : Service() {
     private var deliveryInput: EditText? = null
 
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var isRefreshingUi = false
 
     companion object {
         const val ACTION_STATE_CHANGED = "com.locatego.driver.STATE_CHANGED"
@@ -294,7 +295,11 @@ class FloatingOverlayService : Service() {
             textCol.addView(sView)
 
             val sw = Switch(this).apply {
-                setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+                setOnCheckedChangeListener { _, isChecked ->
+                    if (!isRefreshingUi) {
+                        onToggle(isChecked)
+                    }
+                }
             }
             row.addView(textCol)
             row.addView(sw)
@@ -497,8 +502,11 @@ class FloatingOverlayService : Service() {
 
         refreshUiFromPrefs()
 
-        prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            root.post { refreshUiFromPrefs() }
+        prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            root.post {
+                val shouldUpdateInputs = !isExpanded || key == "max_pickup_distance_km" || key == "max_distance_km" || key == null
+                refreshUiFromPrefs(updateInputs = shouldUpdateInputs)
+            }
         }
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
 
@@ -518,7 +526,7 @@ class FloatingOverlayService : Service() {
         val root = rootContainer ?: return
 
         if (expand) {
-            refreshUiFromPrefs()
+            refreshUiFromPrefs(updateInputs = true)
             collapsedPill?.visibility = View.GONE
             expandedPanel?.visibility = View.VISIBLE
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
@@ -532,7 +540,7 @@ class FloatingOverlayService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun refreshUiFromPrefs() {
+    private fun refreshUiFromPrefs(updateInputs: Boolean = true) {
         val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
         val autoAccept = prefs.getBoolean("auto_accept", true)
@@ -542,21 +550,34 @@ class FloatingOverlayService : Service() {
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
         val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
 
-        powerBtn?.apply {
-            text = if (helperActive) "■ إيقاف المراقبة" else "▶ بدء المراقبة"
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (helperActive) "#E11D48" else "#10B981"))
-                cornerRadius = dp(10).toFloat()
+        isRefreshingUi = true
+        try {
+            powerBtn?.apply {
+                text = if (helperActive) "■ إيقاف المراقبة" else "▶ بدء المراقبة"
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (helperActive) "#E11D48" else "#10B981"))
+                    cornerRadius = dp(10).toFloat()
+                }
+                setTextColor(Color.parseColor(if (helperActive) "#FFFFFF" else "#020617"))
             }
-            setTextColor(Color.parseColor(if (helperActive) "#FFFFFF" else "#020617"))
-        }
 
-        autoAcceptSwitch?.isChecked = autoAccept
-        autoRejectSwitch?.isChecked = autoReject
-        testModeSwitch?.isChecked = testMode
-        distanceRuleSwitch?.isChecked = distanceEnabled
-        pickupInput?.setText(String.format(java.util.Locale.US, "%.1f", pickupKm))
-        deliveryInput?.setText(String.format(java.util.Locale.US, "%.1f", deliveryKm))
+            autoAcceptSwitch?.isChecked = autoAccept
+            autoRejectSwitch?.isChecked = autoReject
+            testModeSwitch?.isChecked = testMode
+            distanceRuleSwitch?.isChecked = distanceEnabled
+            if (updateInputs) {
+                val pickupStr = String.format(java.util.Locale.US, "%.1f", pickupKm)
+                if (pickupInput?.text?.toString() != pickupStr) {
+                    pickupInput?.setText(pickupStr)
+                }
+                val deliveryStr = String.format(java.util.Locale.US, "%.1f", deliveryKm)
+                if (deliveryInput?.text?.toString() != deliveryStr) {
+                    deliveryInput?.setText(deliveryStr)
+                }
+            }
+        } finally {
+            isRefreshingUi = false
+        }
 
         refreshPillDisplay()
     }
