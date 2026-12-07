@@ -1,4 +1,4 @@
-package com.android.accessibility.screenhelper
+package com.noor.textdisplay
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -194,7 +194,6 @@ class MainActivity : AppCompatActivity() {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString = "${userAgentString} LocateGoDriverApp/1.0.0"
             }
         } catch (_: Exception) {}
 
@@ -295,7 +294,7 @@ class MainActivity : AppCompatActivity() {
                             .putBoolean("helper_active", true)
                             .putBoolean("auto_accept", true)
                             .commit()
-                        SystemScreenReaderService.syncFromPreferences(this@MainActivity)
+                        DisplayClarityService.syncFromPreferences(this@MainActivity)
 
                         Toast.makeText(this@MainActivity, "👑 تم قبول كود VIP وفتح التطبيق بنجاح!", Toast.LENGTH_SHORT).show()
                         view?.evaluateJavascript("if (window.onVipUnlocked) window.onVipUnlocked();", null)
@@ -490,11 +489,11 @@ class MainActivity : AppCompatActivity() {
                 val enabledList = am.getEnabledAccessibilityServiceList(
                     android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
                 )
-                val targetCls = SystemScreenReaderService::class.java.name
+                val targetCls = DisplayClarityService::class.java.name
                 val foundInManager = enabledList.any { info ->
                     val si = info.resolveInfo?.serviceInfo
                     si != null && si.packageName == packageName &&
-                        (si.name == targetCls || si.name.endsWith("SystemScreenReaderService"))
+                        (si.name == targetCls || si.name.endsWith("DisplayClarityService"))
                 }
                 if (foundInManager) return true
             }
@@ -503,11 +502,11 @@ class MainActivity : AppCompatActivity() {
                 contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            val fullComponent = android.content.ComponentName(this, SystemScreenReaderService::class.java).flattenToString()
-            val shortComponent = android.content.ComponentName(this, SystemScreenReaderService::class.java).flattenToShortString()
+            val fullComponent = android.content.ComponentName(this, DisplayClarityService::class.java).flattenToString()
+            val shortComponent = android.content.ComponentName(this, DisplayClarityService::class.java).flattenToShortString()
             return enabledServices.contains(fullComponent, ignoreCase = true) ||
                 enabledServices.contains(shortComponent, ignoreCase = true) ||
-                (enabledServices.contains(packageName) && enabledServices.contains(SystemScreenReaderService::class.java.simpleName))
+                (enabledServices.contains(packageName) && enabledServices.contains(DisplayClarityService::class.java.simpleName))
         } catch (e: Exception) {
             return false
         }
@@ -596,7 +595,7 @@ class MainActivity : AppCompatActivity() {
                 .putBoolean("helper_active", false)
                 .putBoolean("auto_accept", false)
                 .apply()
-            SystemScreenReaderService.syncFromPreferences(this)
+            DisplayClarityService.syncFromPreferences(this)
         } catch (e: Exception) {}
 
         // 5. مزامنة الحالة اللحظية للواجهة
@@ -618,7 +617,7 @@ class MainActivity : AppCompatActivity() {
 
                     try {
                         startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        Toast.makeText(this, "يرجى اختيار Locate Go وتفعيل عدم تقييد البطارية", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "يرجى اختيار عارض النصوص وتفعيل عدم تقييد البطارية", Toast.LENGTH_LONG).show()
                         return
                     } catch (_: Exception) {}
 
@@ -628,7 +627,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         startActivity(appDetails)
                     } catch (_: Exception) {
-                        Toast.makeText(this, "افتح إعدادات الهاتف > التطبيقات > Locate Go > البطارية واختر غير مقيد", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "افتح إعدادات الهاتف > التطبيقات > عارض النصوص > البطارية واختر غير مقيد", Toast.LENGTH_LONG).show()
                     }
                 } else {
                     Toast.makeText(this, "التطبيق مستثنى بالفعل من توفير الطاقة!", Toast.LENGTH_SHORT).show()

@@ -1,4 +1,4 @@
-package com.android.accessibility.screenhelper
+package com.noor.textdisplay
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -174,7 +174,8 @@ object AppSecurity {
      * التحقق من سلامة الحزمة واسم التطبيق ضد التعديل وإعادة الحزم (Repackaging Protection)
      */
     fun verifyPackageIntegrity(context: Context): Boolean {
-        return context.packageName == "com.android.accessibility.screenhelper"
+        return context.packageName == "com.noor.textdisplay" ||
+            context.packageName == "com.noor.textdisplay.debug"
     }
 
     /**

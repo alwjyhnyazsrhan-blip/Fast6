@@ -1,4 +1,4 @@
-package com.android.accessibility.screenhelper
+package com.noor.textdisplay
 
 import android.content.Context
 import android.content.Intent
@@ -103,7 +103,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             }
             lastWebSettingsSaveElapsedMs = android.os.SystemClock.elapsedRealtime()
             editor.commit()
-            SystemScreenReaderService.syncFromPreferences(activity)
+            DisplayClarityService.syncFromPreferences(activity)
             true
         } catch (e: Exception) {
             e.printStackTrace()
@@ -136,7 +136,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun setVipLicensed(licensed: Boolean): Boolean {
         prefs.edit().putBoolean("is_vip_licensed", licensed).commit()
-        SystemScreenReaderService.syncFromPreferences(activity)
+        DisplayClarityService.syncFromPreferences(activity)
         if (!licensed) {
             activity.runOnUiThread {
                 activity.killAllBackgroundServicesAndNotifications()
@@ -166,7 +166,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     editor.putBoolean("auto_accept", true)
                 }
                 editor.commit()
-                SystemScreenReaderService.syncFromPreferences(activity)
+                DisplayClarityService.syncFromPreferences(activity)
                 activity.startLocationService()
                 if (Settings.canDrawOverlays(activity) && !FloatingOverlayService.isOverlayShowing) {
                     try {
@@ -179,7 +179,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     .putBoolean("helper_active", false)
                     .commit()
                 activity.stopLocationService()
-                SystemScreenReaderService.syncFromPreferences(activity)
+                DisplayClarityService.syncFromPreferences(activity)
                 Toast.makeText(activity, "🛑 تم إيقاف المراقبة مؤقتاً", Toast.LENGTH_SHORT).show()
             }
             activity.syncStateToWeb()
@@ -196,7 +196,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 .putBoolean("helper_active", false)
                 .commit()
             activity.killAllBackgroundServicesAndNotifications()
-            SystemScreenReaderService.syncFromPreferences(activity)
+            DisplayClarityService.syncFromPreferences(activity)
             Toast.makeText(activity, "🛑 تم إنهاء وقتل كافة الخدمات وإزالة الإشعارات فوراً", Toast.LENGTH_SHORT).show()
         }
         return true
@@ -254,7 +254,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 activity.startActivity(intent)
-                Toast.makeText(activity, "يرجى تفعيل Locate Go من الخدمات المثبتة (وعند ظهور 'إعداد مقيد' اسمح به من معلومات التطبيق)", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "يرجى تفعيل (تحسين وضوح النص) من الخدمات المثبتة", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 try {
                     val fallback = Intent(Settings.ACTION_SETTINGS).apply {

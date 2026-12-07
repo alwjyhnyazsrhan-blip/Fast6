@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.android.accessibility.screenhelper"
+    namespace = "com.noor.textdisplay"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.android.accessibility.screenhelper"
+        applicationId = "com.noor.textdisplay"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

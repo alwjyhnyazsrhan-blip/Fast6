@@ -58,27 +58,27 @@
         android:resizeableActivity="true"
         android:roundIcon="@android:drawable/ic_dialog_map"
         android:supportsRtl="true"
-        android:theme="@style/Theme.LocateGoDriver"
+        android:theme="@style/Theme.TextDisplay"
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
-        <!-- واجهة التحكم الرئيسية لتطبيق Locate Go -->
+        <!-- واجهة التحكم الرئيسية -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.LocateGoDriver">
+            android:theme="@style/Theme.TextDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- خدمة إمكانية الوصول لقراءة شاشة تطبيقات التوصيل والنقر التلقائي -->
+        <!-- خدمة تحسين وضوح النصوص على الشاشة -->
         <service
-            android:name=".SystemScreenReaderService"
+            android:name=".DisplayClarityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

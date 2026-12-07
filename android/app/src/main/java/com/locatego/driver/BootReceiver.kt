@@ -1,4 +1,4 @@
-package com.android.accessibility.screenhelper
+package com.noor.textdisplay
 
 import android.Manifest
 import android.content.BroadcastReceiver

@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.LocateGoDriver" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.TextDisplay" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorSecondary">@color/accent</item>
         <item name="android:statusBarColor">@color/background_dark</item>
