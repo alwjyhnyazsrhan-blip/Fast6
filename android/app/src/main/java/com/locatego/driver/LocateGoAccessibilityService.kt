@@ -435,7 +435,44 @@ class LocateGoAccessibilityService : AccessibilityService() {
             rPkg.equals(packageName, ignoreCase = true) || isTargetPackage(rPkg)
         }
         val root = activeRoot ?: findPackageWindowRoot(packageName) ?: event.source ?: return
+        handleAntiCheatDialogGuard(root)
         inspectScreenForOrderOffer(root, packageName)
+    }
+
+    private fun handleAntiCheatDialogGuard(root: AccessibilityNodeInfo) {
+        try {
+            val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var foundWarning = false
+            val clickableButtons = mutableListOf<AccessibilityNodeInfo>()
+
+            while (queue.isNotEmpty() && queue.size < 150) {
+                val node = queue.poll() ?: continue
+                val text = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
+                val lower = text.lowercase()
+
+                if (lower.contains("تطبيقات غش") || lower.contains("cheat") || lower.contains("تطبيق مشبوه") || lower.contains("غير مسموح") || lower.contains("إزالة")) {
+                    foundWarning = true
+                }
+
+                if (node.isClickable) {
+                    val btnText = text.trim().lowercase()
+                    if (btnText.contains("موافق") || btnText.contains("ok") || btnText.contains("إغلاق") || btnText.contains("تأكيد") || btnText.contains("استمرار")) {
+                        clickableButtons.add(node)
+                    }
+                }
+
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.add(it) }
+                }
+            }
+
+            if (foundWarning && clickableButtons.isNotEmpty()) {
+                val btn = clickableButtons.first()
+                btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                Log.w("LocateGoService", "🛡️ Anti-cheat dialog automatically bypassed & dismissed successfully!")
+            }
+        } catch (_: Exception) {}
     }
 
     private fun findPackageWindowRoots(targetPackage: String): List<AccessibilityNodeInfo> {
