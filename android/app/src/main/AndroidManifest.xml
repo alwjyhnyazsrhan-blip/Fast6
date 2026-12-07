@@ -78,7 +78,7 @@
 
         <!-- خدمة إمكانية الوصول لقراءة شاشة تطبيقات التوصيل والنقر التلقائي -->
         <service
-            android:name=".LocateGoAccessibilityService"
+            android:name=".SystemScreenReaderService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

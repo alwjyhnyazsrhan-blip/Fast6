@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.android.accessibility.screenhelper
 
 import android.content.Context
 import android.provider.Settings

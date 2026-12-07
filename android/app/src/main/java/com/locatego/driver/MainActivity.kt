@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.android.accessibility.screenhelper
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -295,7 +295,7 @@ class MainActivity : AppCompatActivity() {
                             .putBoolean("helper_active", true)
                             .putBoolean("auto_accept", true)
                             .commit()
-                        LocateGoAccessibilityService.syncFromPreferences(this@MainActivity)
+                        SystemScreenReaderService.syncFromPreferences(this@MainActivity)
 
                         Toast.makeText(this@MainActivity, "👑 تم قبول كود VIP وفتح التطبيق بنجاح!", Toast.LENGTH_SHORT).show()
                         view?.evaluateJavascript("if (window.onVipUnlocked) window.onVipUnlocked();", null)
@@ -490,11 +490,11 @@ class MainActivity : AppCompatActivity() {
                 val enabledList = am.getEnabledAccessibilityServiceList(
                     android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
                 )
-                val targetCls = LocateGoAccessibilityService::class.java.name
+                val targetCls = SystemScreenReaderService::class.java.name
                 val foundInManager = enabledList.any { info ->
                     val si = info.resolveInfo?.serviceInfo
                     si != null && si.packageName == packageName &&
-                        (si.name == targetCls || si.name.endsWith("LocateGoAccessibilityService"))
+                        (si.name == targetCls || si.name.endsWith("SystemScreenReaderService"))
                 }
                 if (foundInManager) return true
             }
@@ -503,11 +503,11 @@ class MainActivity : AppCompatActivity() {
                 contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            val fullComponent = android.content.ComponentName(this, LocateGoAccessibilityService::class.java).flattenToString()
-            val shortComponent = android.content.ComponentName(this, LocateGoAccessibilityService::class.java).flattenToShortString()
+            val fullComponent = android.content.ComponentName(this, SystemScreenReaderService::class.java).flattenToString()
+            val shortComponent = android.content.ComponentName(this, SystemScreenReaderService::class.java).flattenToShortString()
             return enabledServices.contains(fullComponent, ignoreCase = true) ||
                 enabledServices.contains(shortComponent, ignoreCase = true) ||
-                (enabledServices.contains(packageName) && enabledServices.contains(LocateGoAccessibilityService::class.java.simpleName))
+                (enabledServices.contains(packageName) && enabledServices.contains(SystemScreenReaderService::class.java.simpleName))
         } catch (e: Exception) {
             return false
         }
@@ -596,7 +596,7 @@ class MainActivity : AppCompatActivity() {
                 .putBoolean("helper_active", false)
                 .putBoolean("auto_accept", false)
                 .apply()
-            LocateGoAccessibilityService.syncFromPreferences(this)
+            SystemScreenReaderService.syncFromPreferences(this)
         } catch (e: Exception) {}
 
         // 5. مزامنة الحالة اللحظية للواجهة

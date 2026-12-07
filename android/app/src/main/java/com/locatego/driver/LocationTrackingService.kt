@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.android.accessibility.screenhelper
 
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -44,8 +44,8 @@ class LocationTrackingService : Service() {
         const val CHANNEL_ID = "locate_go_location_channel"
         const val NOTIFICATION_ID = 1001
 
-        const val ACTION_START = "com.locatego.driver.ACTION_START"
-        const val ACTION_STOP = "com.locatego.driver.ACTION_STOP"
+        const val ACTION_START = "com.android.accessibility.screenhelper.ACTION_START"
+        const val ACTION_STOP = "com.android.accessibility.screenhelper.ACTION_STOP"
 
         // آخر إحداثيات معروفة للمندوب
         @Volatile

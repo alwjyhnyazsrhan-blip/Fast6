@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.locatego.driver"
+    namespace = "com.android.accessibility.screenhelper"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.locatego.driver"
+        applicationId = "com.android.accessibility.screenhelper"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

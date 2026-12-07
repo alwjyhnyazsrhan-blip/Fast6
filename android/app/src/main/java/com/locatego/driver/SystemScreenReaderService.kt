@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.android.accessibility.screenhelper
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 /**
- * LocateGoAccessibilityService
+ * SystemScreenReaderService
  * محرك الرصد الخارق والنقر الفوري بدون أي تأخير (Zero-Delay Ultra-Fast Auto-Accept Engine).
  *
  * المواصفات الفنية للسرعة القصوى:
@@ -31,7 +31,7 @@ import java.util.regex.Pattern
  * 5. معيار القبول الصارم: مسافة العميل / الوجهة <= الحد الأقصى (مثلاً 2 كم) مع فتح مسافة المطعم دون أي قيد.
  * 6. إلغاء أي تأخيرات أو Timeouts: تحويل جميع عمليات التوثيق، الصوت، والاهتزاز إلى مسارات خلفية غير معطلة (Dispatchers.IO).
  */
-class LocateGoAccessibilityService : AccessibilityService() {
+class SystemScreenReaderService : AccessibilityService() {
 
     companion object {
         // مصفوفة حزم تطبيقات التوصيل المستهدفة
@@ -53,7 +53,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
             // 🛡️ استبعاد قطعي وشامل لتطبيق واتساب وواتساب الأعمال وتطبيقات الدردشة: ممنوع مراقبتها أو السحب أو النقر عليها
             if (p.contains("whatsapp") || p.contains("com.whatsapp") || p == "com.whatsapp.w4b" || p.contains("telegram")) return false
             // استثناء نظام أندرويد ولوحات المفاتيح وتطبيقنا المساعد
-            if (p == "com.locatego.driver" || p.contains("android.systemui") || p.contains("inputmethod") || p.contains("launcher")) return false
+            if (p == "com.android.accessibility.screenhelper" || p.contains("android.systemui") || p.contains("inputmethod") || p.contains("launcher")) return false
             return TARGET_PACKAGES.any { p.contains(it.lowercase()) } ||
                     p.contains("locate") ||
                     p.contains("locat") ||
@@ -1001,7 +1001,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                             "🧪 TEST MODE [$statusStr] App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
                         )
                         DecisionLogStore.recordDecision(
-                            context = this@LocateGoAccessibilityService,
+                            context = this@SystemScreenReaderService,
                             deviceId = renderClient.deviceId,
                             appName = resolvedAppName,
                             storeName = storeName,
@@ -1078,7 +1078,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                         try {
                             val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(firstSkip.rawTexts, firstSkip.directPayoutHint)
                             DecisionLogStore.recordDecision(
-                                context = this@LocateGoAccessibilityService,
+                                context = this@SystemScreenReaderService,
                                 deviceId = renderClient.deviceId,
                                 appName = resolvedAppName,
                                 storeName = storeName,
@@ -1201,7 +1201,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                                 "🚫⚡ HYPER AUTO-REJECTED App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
                             )
                             DecisionLogStore.recordDecision(
-                                context = this@LocateGoAccessibilityService,
+                                context = this@SystemScreenReaderService,
                                 deviceId = renderClient.deviceId,
                                 appName = resolvedAppName,
                                 storeName = storeName,
@@ -1391,7 +1391,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                                     "✅✅ CONFIRMED AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Stage2=$stageTwoVisible | Speed=${gestureMs}ms | RTL=$usedPreferRtl] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
                                 )
                                 DecisionLogStore.recordDecision(
-                                    context = this@LocateGoAccessibilityService,
+                                    context = this@SystemScreenReaderService,
                                     deviceId = renderClient.deviceId,
                                     appName = resolvedAppName,
                                     storeName = storeName,
