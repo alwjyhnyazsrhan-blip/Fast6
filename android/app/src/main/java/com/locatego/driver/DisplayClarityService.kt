@@ -2160,14 +2160,18 @@ class DisplayClarityService : AccessibilityService() {
         }
 
         val baseEndX = if (preferRtl) {
-            minOf(trackLeft + endInset, screenWidth * 0.03f).coerceIn(edgeMargin, screenWidth - edgeMargin)
+            minOf(trackLeft, screenWidth * 0.012f).coerceIn(3f, screenWidth - edgeMargin)
         } else {
-            maxOf(trackRight - endInset, screenWidth * 0.97f).coerceIn(edgeMargin, screenWidth - edgeMargin)
+            maxOf(trackRight, screenWidth * 0.988f).coerceIn(edgeMargin, screenWidth - 3f)
         }
 
         val startJitterX = (startX + dpPx(rndFloat(-1.5f, 1.5f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
         val startJitterY = (cy + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(2f, screenHeight - 2f)
-        val endJitterX = (baseEndX + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
+        val endJitterX = if (preferRtl) {
+            (baseEndX + dpPx(rndFloat(0.0f, 0.8f))).coerceIn(3f, screenWidth - edgeMargin)
+        } else {
+            (baseEndX - dpPx(rndFloat(0.0f, 0.8f))).coerceIn(edgeMargin, screenWidth - 3f)
+        }
         val endJitterY = (cy + dpPx(rndFloat(-0.8f, 0.8f))).coerceIn(2f, screenHeight - 2f)
 
         val dirSign = if (preferRtl) -1f else 1f
@@ -2176,13 +2180,13 @@ class DisplayClarityService : AccessibilityService() {
         val lockY = (startJitterY + rndFloat(-0.6f, 0.6f) * cachedDensity).coerceIn(2f, screenHeight - 2f)
 
         val phase1DurationMs = rndLong(26L, 32L)
-        val phase2DurationMs = if (retryAttempt > 0) rndLong(155L, 190L) else rndLong(112L, 148L)
+        val phase2DurationMs = if (retryAttempt > 0) rndLong(145L, 180L) else rndLong(105L, 132L)
 
         val midT = rndFloat(0.44f, 0.56f)
         val phase2MidX = lockX + (endJitterX - lockX) * midT
         val arcSign = if (ThreadLocalRandom.current().nextBoolean()) 1f else -1f
         val phase2MidY = ((lockY + endJitterY) * 0.5f + arcSign * dpPx(rndFloat(0.35f, 0.85f))).coerceIn(2f, screenHeight - 2f)
-        val settleX = if (preferRtl) (endJitterX - 1.2f).coerceIn(edgeMargin, screenWidth - edgeMargin) else (endJitterX + 1.2f).coerceIn(edgeMargin, screenWidth - edgeMargin)
+        val settleX = if (preferRtl) 3f else (screenWidth - 3f).coerceAtLeast(endJitterX)
 
         val phase2Path = Path().apply {
             moveTo(lockX, lockY)
