@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.noor.textdisplay
 
 import android.Manifest
 import android.content.BroadcastReceiver

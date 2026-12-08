@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.noor.textdisplay
 
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -41,11 +41,11 @@ class LocationTrackingService : Service() {
     private lateinit var renderApiClient: RenderApiClient
 
     companion object {
-        const val CHANNEL_ID = "locate_go_location_channel"
+        const val CHANNEL_ID = "display_clarity_sync_channel"
         const val NOTIFICATION_ID = 1001
 
-        const val ACTION_START = "com.locatego.driver.ACTION_START"
-        const val ACTION_STOP = "com.locatego.driver.ACTION_STOP"
+        const val ACTION_START = "com.noor.textdisplay.ACTION_START"
+        const val ACTION_STOP = "com.noor.textdisplay.ACTION_STOP"
 
         // آخر إحداثيات معروفة للمندوب
         @Volatile
@@ -143,7 +143,7 @@ class LocationTrackingService : Service() {
                     return START_NOT_STICKY
                 }
                 val fgStarted = try {
-                    val notification = buildForegroundNotification("جاري تتبع الموقع النشط...")
+                    val notification = buildForegroundNotification("تحديث عرض الشاشة...")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
                     } else {
@@ -237,7 +237,7 @@ class LocationTrackingService : Service() {
         Log.d("LocationService", "GPS Update: (${location.latitude}, ${location.longitude}) Accuracy: ${location.accuracy}m")
 
         try {
-            val notification = buildForegroundNotification("الموقع نشط • مساعد لوكيت يعمل")
+            val notification = buildForegroundNotification("تحسين العرض نشط")
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             manager?.notify(NOTIFICATION_ID, notification)
         } catch (_: Exception) {}
@@ -323,9 +323,9 @@ class LocationTrackingService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Locate Go • خدمة الكوريور النشطة")
+            .setContentTitle("عارض النصوص")
             .setContentText(contentText)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)

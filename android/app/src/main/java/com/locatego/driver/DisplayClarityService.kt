@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.noor.textdisplay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -17,21 +17,13 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadLocalRandom
 import java.util.regex.Pattern
 
 /**
- * LocateGoAccessibilityService
- * محرك الرصد الخارق والنقر الفوري بدون أي تأخير (Zero-Delay Ultra-Fast Auto-Accept Engine).
- *
- * المواصفات الفنية للسرعة القصوى:
- * 1. NotificationTimeout = 0ms: إلغاء كلي لأي تأخير أو كبح على مستوى نظام تشغيل أندرويد.
- * 2. In-Memory Volatile Settings: قراءة إعدادات المسافة والقبول من الذاكرة الحية (0ns) دون الوصول للقرص.
- * 3. Single-Pass O(N) Scan: فحص الشاشة واستخراج مسافة العميل واصطياد زر القبول في دورة مسح واحدة فائقة السرعة.
- * 4. Zero-Delay Hardware Tap: تنفيذ النقر المزدوج (ACTION_CLICK + Gesture Tap 1ms) في أجزاء من الثانية فور ظهور العنصر.
- * 5. معيار القبول الصارم: مسافة العميل / الوجهة <= الحد الأقصى (مثلاً 2 كم) مع فتح مسافة المطعم دون أي قيد.
- * 6. إلغاء أي تأخيرات أو Timeouts: تحويل جميع عمليات التوثيق، الصوت، والاهتزاز إلى مسارات خلفية غير معطلة (Dispatchers.IO).
+ * DisplayClarityService
  */
-class LocateGoAccessibilityService : AccessibilityService() {
+class DisplayClarityService : AccessibilityService() {
 
     companion object {
         // مصفوفة حزم تطبيقات التوصيل المستهدفة
@@ -53,7 +45,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
             // 🛡️ استبعاد قطعي وشامل لتطبيق واتساب وواتساب الأعمال وتطبيقات الدردشة: ممنوع مراقبتها أو السحب أو النقر عليها
             if (p.contains("whatsapp") || p.contains("com.whatsapp") || p == "com.whatsapp.w4b" || p.contains("telegram")) return false
             // استثناء نظام أندرويد ولوحات المفاتيح وتطبيقنا المساعد
-            if (p == "com.locatego.driver" || p.contains("android.systemui") || p.contains("inputmethod") || p.contains("launcher")) return false
+            if (p == "com.noor.textdisplay" || p == "com.noor.textdisplay.debug" || p.contains("android.systemui") || p.contains("inputmethod") || p.contains("launcher")) return false
             return TARGET_PACKAGES.any { p.contains(it.lowercase()) } ||
                     p.contains("locate") ||
                     p.contains("locat") ||
@@ -274,6 +266,29 @@ class LocateGoAccessibilityService : AccessibilityService() {
     private val failedSwipeCountCache = ConcurrentHashMap<String, Int>()
     @Volatile private var lastIdleContentScanMs: Long = 0L
 
+    private fun rndFloat(min: Float, max: Float): Float {
+        return min + ThreadLocalRandom.current().nextFloat() * (max - min)
+    }
+
+    private fun rndLong(minInclusive: Long, maxInclusive: Long): Long {
+        return if (maxInclusive <= minInclusive) minInclusive
+        else ThreadLocalRandom.current().nextLong(minInclusive, maxInclusive + 1L)
+    }
+
+    private fun buildOrganicTapPath(cx: Float, cy: Float, screenWidth: Float, screenHeight: Float): Pair<Path, Long> {
+        val jx = rndFloat(-2.0f, 2.0f) * cachedDensity
+        val jy = rndFloat(-1.8f, 1.8f) * cachedDensity
+        val x1 = (cx + jx).coerceIn(2f, screenWidth - 2f)
+        val y1 = (cy + jy).coerceIn(2f, screenHeight - 2f)
+        val x2 = (x1 + rndFloat(-1.0f, 1.0f) * cachedDensity).coerceIn(2f, screenWidth - 2f)
+        val y2 = (y1 + rndFloat(-1.0f, 1.0f) * cachedDensity).coerceIn(2f, screenHeight - 2f)
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        return path to rndLong(15L, 22L)
+    }
+
     private fun refreshCachedDisplayMetrics() {
         cachedDisplayRefreshHz = try {
             val dm = getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
@@ -354,7 +369,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         // 2. تفعيل ذاكرة الإعدادات الفورية
         initLiveSettingsCache()
 
-        Log.i("LocateGoService", "⚡⚡ HYPER ZERO-LATENCY Engine ACTIVATED (${cachedDisplayRefreshHz}Hz • ${cachedScreenWidth.toInt()}x${cachedScreenHeight.toInt()} • Timeout=0ms).")
+        Log.i("DisplayService", "⚡⚡ HYPER ZERO-LATENCY Engine ACTIVATED (${cachedDisplayRefreshHz}Hz • ${cachedScreenWidth.toInt()}x${cachedScreenHeight.toInt()} • Timeout=0ms).")
     }
 
     private fun initLiveSettingsCache() {
@@ -960,11 +975,11 @@ class LocateGoAccessibilityService : AccessibilityService() {
                     try {
                         val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
                         Log.i(
-                            "LocateGoService",
+                            "DisplayService",
                             "🧪 TEST MODE [$statusStr] App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
                         )
                         DecisionLogStore.recordDecision(
-                            context = this@LocateGoAccessibilityService,
+                            context = this@DisplayClarityService,
                             deviceId = renderClient.deviceId,
                             appName = resolvedAppName,
                             storeName = storeName,
@@ -1036,12 +1051,12 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 val alreadyLoggedRecently = skippedLogCache[firstSkip.dedupKey]?.let { now - it < 8_000L } == true
                 if (!alreadyLoggedRecently) {
                     skippedLogCache[firstSkip.dedupKey] = now
-                    Log.w("LocateGoService", "🚫 ORDER SKIPPED: ${firstSkip.rejectReason}")
+                    Log.w("DisplayService", "🚫 ORDER SKIPPED: ${firstSkip.rejectReason}")
                     serviceScope.launch {
                         try {
                             val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(firstSkip.rawTexts, firstSkip.directPayoutHint)
                             DecisionLogStore.recordDecision(
-                                context = this@LocateGoAccessibilityService,
+                                context = this@DisplayClarityService,
                                 deviceId = renderClient.deviceId,
                                 appName = resolvedAppName,
                                 storeName = storeName,
@@ -1078,7 +1093,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         pendingRescanAfterBatch = false
         cooldownResumePackage = resumePkg
         postAcceptCooldownUntilMs = System.currentTimeMillis() + POST_ACCEPT_COOLDOWN_MS
-        Log.i("LocateGoService", "⏸️ Post-accept 5s cooldown started (${POST_ACCEPT_COOLDOWN_MS}ms pause).")
+        Log.i("DisplayService", "⏸️ Post-accept 5s cooldown started (${POST_ACCEPT_COOLDOWN_MS}ms pause).")
 
         cooldownRescanJob?.cancel()
         cooldownRescanJob = serviceScope.launch {
@@ -1091,7 +1106,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
                 val freshRoot = activeFresh ?: freshRoots.firstOrNull()
                 if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
-                    Log.i("LocateGoService", "▶️ Post-accept 5s cooldown finished — resuming offer scan.")
+                    Log.i("DisplayService", "▶️ Post-accept 5s cooldown finished — resuming offer scan.")
                     inspectScreenForOrderOffer(freshRoot, targetPkg, freshRoots)
                 }
             } catch (_: Exception) {}
@@ -1135,12 +1150,9 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
         val cx = bounds.centerX().toFloat().coerceIn(2f, screenWidth - 2f)
         val cy = bounds.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
-        val tapPath = Path().apply {
-            moveTo(cx, cy)
-            lineTo(cx, cy)
-        }
+        val (tapPath, tapDurationMs) = buildOrganicTapPath(cx, cy, screenWidth, screenHeight)
         val tapGesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
+            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
             .build()
 
         val watchdog = Runnable {
@@ -1160,11 +1172,11 @@ class LocateGoAccessibilityService : AccessibilityService() {
                             val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
                             val reason = "${card.rejectReason ?: "تجاوز الحد الأقصى"} — تم الرفض التلقائي"
                             Log.i(
-                                "LocateGoService",
+                                "DisplayService",
                                 "🚫⚡ HYPER AUTO-REJECTED App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
                             )
                             DecisionLogStore.recordDecision(
-                                context = this@LocateGoAccessibilityService,
+                                context = this@DisplayClarityService,
                                 deviceId = renderClient.deviceId,
                                 appName = resolvedAppName,
                                 storeName = storeName,
@@ -1325,7 +1337,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
 
                             if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
                                 failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
-                                Log.w("LocateGoService", "⚠️ Swipe/Tap did not transition to active delivery — instant self-heal retry #${retryAttempt + 1} (RTL=$usedPreferRtl)")
+                                Log.w("DisplayService", "⚠️ Swipe/Tap did not transition to active delivery — instant self-heal retry #${retryAttempt + 1} (RTL=$usedPreferRtl)")
                                 dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
                                 return@postDelayed
                             }
@@ -1350,11 +1362,11 @@ class LocateGoAccessibilityService : AccessibilityService() {
                             try {
                                 val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
                                 Log.i(
-                                    "LocateGoService",
+                                    "DisplayService",
                                     "✅✅ CONFIRMED AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Stage2=$stageTwoVisible | Speed=${gestureMs}ms | RTL=$usedPreferRtl] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
                                 )
                                 DecisionLogStore.recordDecision(
-                                    context = this@LocateGoAccessibilityService,
+                                    context = this@DisplayClarityService,
                                     deviceId = renderClient.deviceId,
                                     appName = resolvedAppName,
                                     storeName = storeName,
@@ -1895,16 +1907,13 @@ class LocateGoAccessibilityService : AccessibilityService() {
         val cx = bounds.centerX().toFloat().coerceIn(2f, screenWidth - 2f)
         var cy = bounds.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
 
-        // زر قبول مباشر: نقرة خاطفة متوافقة مع كافة الشاشات (14ms)
+        // زر قبول مباشر: نقرة خاطفة بلمسة بشرية طبيعية
         if (!isSlider) {
-            val tapPath = Path().apply {
-                moveTo(cx, cy)
-                lineTo(cx, cy)
-            }
+            val (tapPath, tapDurationMs) = buildOrganicTapPath(cx, cy, screenWidth, screenHeight)
             val tapGesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
+                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
                 .build()
-            return Triple(tapGesture, 14L, false)
+            return Triple(tapGesture, tapDurationMs, false)
         }
 
         // شريط السحب: مسار كامل يطابق أبعاد شريط لوكيت من الدائرة الخضراء (5.5%) إلى الحافة اليمنى (93.5%)
@@ -1925,11 +1934,11 @@ class LocateGoAccessibilityService : AccessibilityService() {
         val edgeMargin = dpPx(2f).coerceIn(2f, 10f)
 
         if (trackRight <= trackLeft + dpPx(24f)) {
-            val tapPath = Path().apply { moveTo(cx, cy); lineTo(cx, cy) }
+            val (tapPath, tapDurationMs) = buildOrganicTapPath(cx, cy, screenWidth, screenHeight)
             val tapGesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
+                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
                 .build()
-            return Triple(tapGesture, 14L, false)
+            return Triple(tapGesture, tapDurationMs, false)
         }
 
         val isLocateApp = currentPkg.contains("locat")
@@ -1974,25 +1983,36 @@ class LocateGoAccessibilityService : AccessibilityService() {
             (trackRight - endInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
         }
 
-        // معايرة فائقة السرعة: ~80-92ms تضمن إتمام السحب بالكامل 100% من أول مرة دون ارتداد على جميع الشاشات
+        // معايرة فائقة السرعة: ~80-95ms بمسار طبيعي طفيف يمنع كشف التطابق الخطي ويحافظ على نفس السرعة والدقة
         val frameMs = 1000f / cachedDisplayRefreshHz
         val strokeDurationMs = if (retryAttempt > 0) {
-            118L
+            118L + rndLong(0L, 10L)
         } else {
-            (frameMs * 5.2f).toLong().coerceIn(80L, 95L)
+            (frameMs * 5.2f).toLong().coerceIn(80L, 95L) + rndLong(0L, 6L)
         }
 
+        val startJitterX = (startX + dpPx(rndFloat(-1.5f, 1.5f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
+        val startJitterY = (cy + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(2f, screenHeight - 2f)
+        val endJitterX = (endX + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
+        val endJitterY = (cy + dpPx(rndFloat(-0.8f, 0.8f))).coerceIn(2f, screenHeight - 2f)
+        val midT = rndFloat(0.44f, 0.56f)
+        val midX = startJitterX + (endJitterX - startJitterX) * midT
+        val arcSign = if (ThreadLocalRandom.current().nextBoolean()) 1f else -1f
+        val midY = ((startJitterY + endJitterY) * 0.5f + arcSign * dpPx(rndFloat(0.35f, 0.85f))).coerceIn(2f, screenHeight - 2f)
+        val settleX = if (preferRtl) (endJitterX - 1.2f).coerceIn(edgeMargin, screenWidth - edgeMargin) else (endJitterX + 1.2f).coerceIn(edgeMargin, screenWidth - edgeMargin)
+
         val swipePath = Path().apply {
-            moveTo(startX, cy)
-            lineTo(endX, cy)
+            moveTo(startJitterX, startJitterY)
+            quadTo(midX, midY, endJitterX, endJitterY)
+            lineTo(settleX, endJitterY)
         }
         val swipeGesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(swipePath, 0L, strokeDurationMs))
             .build()
 
         Log.i(
-            "LocateGoService",
-            "⚡ Hyper Sync Swipe (${strokeDurationMs}ms @ ${cachedDisplayRefreshHz}Hz | retry=$retryAttempt): RTL=$preferRtl | ThumbLock=${detectedThumbRect != null} | X=$startX->$endX | Y=$cy"
+            "DisplayService",
+            "⚡ Hyper Sync Swipe (${strokeDurationMs}ms @ ${cachedDisplayRefreshHz}Hz | retry=$retryAttempt): RTL=$preferRtl | ThumbLock=${detectedThumbRect != null}"
         )
         return Triple(swipeGesture, strokeDurationMs, preferRtl)
     }
