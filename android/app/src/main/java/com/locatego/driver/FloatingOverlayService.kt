@@ -246,7 +246,16 @@ class FloatingOverlayService : Service() {
                     Toast.makeText(this@FloatingOverlayService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                prefs.edit().putBoolean("helper_active", next).apply()
+                val editor = prefs.edit().putBoolean("helper_active", next)
+                if (next) {
+                    val hasAnyMode = prefs.getBoolean("auto_accept", true) ||
+                        prefs.getBoolean("auto_reject", false) ||
+                        prefs.getBoolean("test_mode", false)
+                    if (!hasAnyMode) {
+                        editor.putBoolean("auto_accept", true)
+                    }
+                }
+                editor.commit()
                 DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
                 syncMonitoringService(next)
                 notifyStateChanged()
@@ -585,21 +594,26 @@ class FloatingOverlayService : Service() {
     private fun refreshPillDisplay() {
         val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
+        val autoAccept = prefs.getBoolean("auto_accept", true)
+        val autoReject = prefs.getBoolean("auto_reject", false)
         val testMode = prefs.getBoolean("test_mode", false)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
         val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
 
+        val hasActionMode = autoAccept || autoReject || testMode
         val dotColor = when {
-            !helperActive -> "#F43F5E"
+            !helperActive || !hasActionMode -> "#F43F5E"
             testMode -> "#F59E0B"
+            !autoAccept && autoReject -> "#38BDF8"
             else -> "#10B981"
         }
         (pillStatusDot?.background as? GradientDrawable)?.setColor(Color.parseColor(dotColor))
         (collapsedPill?.background as? GradientDrawable)?.setStroke(dp(2), Color.parseColor(dotColor))
 
         val stateWord = when {
-            !helperActive -> "متوقف"
+            !helperActive || !hasActionMode -> "متوقف"
             testMode -> "اختبار"
+            !autoAccept && autoReject -> "رفض فقط"
             else -> "نشط"
         }
         pillText?.text = String.format(java.util.Locale.US, "⚡ %s • %.1f | %.1f كم", stateWord, pickupKm, deliveryKm)
