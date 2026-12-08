@@ -807,6 +807,25 @@ class DisplayClarityService : AccessibilityService() {
             }
         }
 
+        if (scanResult.acceptCandidates.isEmpty() &&
+            !scanResult.hasActiveDeliveryLock &&
+            !scanResult.hasScreenTwoStageSignal &&
+            scanResult.rejectCandidates.isNotEmpty()
+        ) {
+            val screenW = getRealScreenSize().first.toInt()
+            val refReject = scanResult.rejectCandidates.first().bounds
+            val fallbackRoots = mutableListOf(root)
+            if (eventSource != null && fallbackRoots.none { it == eventSource }) fallbackRoots.add(eventSource)
+            for (r in fallbackRoots) {
+                val inferredSlider = findSliderCandidateBelowReject(r, refReject, screenW, displayHeight)
+                if (inferredSlider != null) {
+                    scanResult.acceptCandidates.add(inferredSlider)
+                    scanResult.hasOfferAcceptKeyword = true
+                    break
+                }
+            }
+        }
+
         if (scanResult.acceptCandidates.isEmpty()) {
             // إعادة مسح سريعة بعد استقرار حركة انبثاق البطاقة (Slide-in / Fade-in Animation) دون إهدار المعالج
             if (!scanResult.hasActiveDeliveryLock && (now - lastPostAnimScheduleMs) > 160L) {
@@ -1237,7 +1256,7 @@ class DisplayClarityService : AccessibilityService() {
                 isBatchGestureRunning = false
             }
         }
-        mainHandler.postDelayed(watchdog, gestureMs + 140L)
+        mainHandler.postDelayed(watchdog, gestureMs + 450L)
 
         val dispatched = try {
             dispatchGesture(gesture, object : GestureResultCallback() {
@@ -1342,7 +1361,7 @@ class DisplayClarityService : AccessibilityService() {
                             isBatchGestureRunning = false
                             startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
                         }
-                    }, 140L)
+                    }, 180L)
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1459,11 +1478,18 @@ class DisplayClarityService : AccessibilityService() {
             }
 
             val isAcceptId = ACCEPT_VIEW_IDS.any { viewId.endsWith(it) || viewId.contains(it) }
+            val isGenericSliderViewId = !isAcceptId &&
+                (viewId.contains("slide") || viewId.contains("swipe") || viewId.contains("slider")) &&
+                !viewId.contains("refresh") &&
+                !viewId.contains("pager") &&
+                !viewId.contains("carousel") &&
+                !viewId.contains("banner") &&
+                !viewId.contains("tab")
             val isAcceptKeyword = rawContent != null && ALL_ACCEPT_KEYWORDS.any { kw ->
                 rawContent.contains(kw, ignoreCase = true) || matchStr.contains(kw)
             }
 
-            if (!isForbiddenAcceptBtn && !isExplicitRejectBtn && (isAcceptId || isAcceptKeyword)) {
+            if (!isForbiddenAcceptBtn && !isExplicitRejectBtn && (isAcceptId || isGenericSliderViewId || isAcceptKeyword)) {
                 val isBlacklisted = lowerStr.contains("reject") ||
                         lowerStr.contains("رفض") ||
                         lowerStr.contains("إلغاء") ||
@@ -1485,7 +1511,13 @@ class DisplayClarityService : AccessibilityService() {
                 if (!isBlacklisted) {
                     val nodeBounds = Rect()
                     node.getBoundsInScreen(nodeBounds)
-                    if (!nodeBounds.isEmpty && nodeBounds.width() > 24 && nodeBounds.height() > 16) {
+                    val passesGeometry = if (isGenericSliderViewId && !isAcceptKeyword) {
+                        nodeBounds.width() >= (cachedScreenWidth * 0.48f).toInt() &&
+                            nodeBounds.height() in dpPx(32f).toInt()..dpPx(105f).toInt()
+                    } else {
+                        !nodeBounds.isEmpty && nodeBounds.width() > 24 && nodeBounds.height() > 16
+                    }
+                    if (passesGeometry) {
                         val isOverlappingExisting = result.acceptCandidates.any { existing ->
                             kotlin.math.abs(existing.bounds.centerY() - nodeBounds.centerY()) < 42 &&
                                 kotlin.math.abs(existing.bounds.centerX() - nodeBounds.centerX()) < 350
@@ -1500,8 +1532,9 @@ class DisplayClarityService : AccessibilityService() {
                             val hasExplicitButtonSignal =
                                 rawContent != null && ACCEPT_DIRECT_BUTTON_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }
                             val isSliderNode = hasExplicitSliderSignal ||
+                                    isGenericSliderViewId ||
                                     (!hasExplicitButtonSignal && !node.isClickable && nodeBounds.width() > nodeBounds.height() * 3.4f)
-                            if (hasExplicitSliderSignal || hasExplicitButtonSignal || isAcceptId) {
+                            if (hasExplicitSliderSignal || hasExplicitButtonSignal || isAcceptId || isGenericSliderViewId) {
                                 result.hasOfferAcceptKeyword = true
                             }
                             val hasStrictOfferPhrase =
@@ -1691,6 +1724,71 @@ class DisplayClarityService : AccessibilityService() {
     }
 
     /**
+     * بحث هندسي احتياطي عن شريط السحب أسفل زر الرفض إذا رُسم نص الشريط عبر Canvas أو تغيّر معرّف العنصر
+     */
+    private fun findSliderCandidateBelowReject(
+        root: AccessibilityNodeInfo,
+        rejectBounds: Rect,
+        screenWidth: Int,
+        screenHeight: Int
+    ): AcceptCandidate? {
+        val minWidth = (screenWidth * 0.52f).toInt()
+        val minHeight = dpPx(34f).toInt()
+        val maxHeight = dpPx(102f).toInt()
+        val minTop = rejectBounds.bottom - dpPx(14f).toInt()
+        val maxTop = (rejectBounds.bottom + dpPx(170f).toInt()).coerceAtMost(screenHeight - minHeight)
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestBounds: Rect? = null
+        var bestScore = Int.MAX_VALUE
+
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 64) return
+            if (depth > 0 && !n.isVisibleToUser) return
+            val cls = n.className?.toString()?.lowercase() ?: ""
+            if (cls.contains("mapview")) return
+
+            val b = Rect()
+            n.getBoundsInScreen(b)
+            val isScrollContainer = cls.contains("recyclerview") ||
+                cls.contains("listview") ||
+                cls.contains("scrollview") ||
+                cls.contains("gridview") ||
+                cls.contains("viewpager")
+
+            if (!isScrollContainer &&
+                !b.isEmpty &&
+                b.width() >= minWidth &&
+                b.height() in minHeight..maxHeight &&
+                b.top in minTop..maxTop &&
+                !b.contains(rejectBounds.centerX(), rejectBounds.centerY()) &&
+                !containsForbiddenControl(n)
+            ) {
+                val txt = n.text?.toString()?.lowercase() ?: ""
+                val vid = n.viewIdResourceName?.lowercase() ?: ""
+                val forbidden = FORBIDDEN_ACCEPT_BUTTON_KEYWORDS.any { txt.contains(it) || vid.contains(it) }
+                if (!forbidden) {
+                    val gapScore = kotlin.math.abs(b.top - rejectBounds.bottom) + kotlin.math.abs(b.height() - dpPx(54f).toInt())
+                    if (gapScore < bestScore) {
+                        bestScore = gapScore
+                        bestNode = n
+                        bestBounds = Rect(b)
+                    }
+                }
+            }
+
+            val count = n.childCount
+            for (i in 0 until count) {
+                walk(n.getChild(i), depth + 1)
+            }
+        }
+
+        walk(root, 0)
+        val foundNode = bestNode ?: return null
+        val foundBounds = bestBounds ?: return null
+        return AcceptCandidate(foundNode, foundBounds, isSlider = true)
+    }
+
+    /**
      * تحديد موضع وحدود مقبض شريط السحب بدقة (هل يبدأ من اليمين أم اليسار + مستطيله الفعلي للبدء من مركزه مباشرة)
      */
     private fun findSliderThumbInfo(container: AccessibilityNodeInfo, containerBounds: Rect): Pair<Boolean?, Rect?> {
@@ -1702,8 +1800,9 @@ class DisplayClarityService : AccessibilityService() {
         var rightThumbRect: Rect? = null
         var leftThumbRect: Rect? = null
 
-        val minThumbHeight = (containerBounds.height() * 0.42f).toInt().coerceAtLeast(dpPx(18f).toInt())
-        val minThumbWidth = dpPx(20f).toInt().coerceAtLeast(18)
+        val minThumbHeight = (containerBounds.height() * 0.22f).toInt().coerceAtLeast(dpPx(12f).toInt())
+        val minThumbWidth = dpPx(12f).toInt().coerceAtLeast(10)
+        val sideThreshold = (containerBounds.width() * 0.14f).toInt().coerceAtLeast(dpPx(24f).toInt())
 
         fun inspectChildren(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 4) return
@@ -1719,8 +1818,14 @@ class DisplayClarityService : AccessibilityService() {
                 val cb = Rect()
                 child.getBoundsInScreen(cb)
                 val onSameSliderRow = cb.centerY() in minY..maxY && cb.height() in minThumbHeight..maxThumbHeight
+                val isCompactSideCircle = !hasBlockingText &&
+                    cb.width() in minThumbWidth..maxThumbSize &&
+                    cb.height() in minThumbHeight..maxThumbHeight &&
+                    kotlin.math.abs(cb.width() - cb.height()) <= dpPx(18f).toInt() &&
+                    kotlin.math.abs(cb.centerX() - centerX) > sideThreshold
                 val isIconOrThumb = !hasBlockingText && (
                     isArrowText ||
+                    isCompactSideCircle ||
                     cls.contains("image") ||
                     cls.contains("thumb") ||
                     cls.contains("icon") ||
@@ -1732,9 +1837,9 @@ class DisplayClarityService : AccessibilityService() {
                     vid.contains("knob")
                 )
                 if (!cb.isEmpty && onSameSliderRow && isIconOrThumb && cb.width() in minThumbWidth..maxThumbSize) {
-                    if (cb.centerX() > centerX + 35 && rightThumbRect == null) {
+                    if (cb.centerX() > centerX + sideThreshold && rightThumbRect == null) {
                         rightThumbRect = Rect(cb)
-                    } else if (cb.centerX() < centerX - 35 && leftThumbRect == null) {
+                    } else if (cb.centerX() < centerX - sideThreshold && leftThumbRect == null) {
                         leftThumbRect = Rect(cb)
                     }
                 }
@@ -1873,7 +1978,7 @@ class DisplayClarityService : AccessibilityService() {
 
         val effectiveHeight = bounds.height().toFloat().coerceIn(dpPx(34f), dpPx(84f))
         val thumbCenterInset = (effectiveHeight * 0.50f).coerceIn(dpPx(14f), dpPx(36f))
-        val endInset = dpPx(2f).coerceIn(2f, 8f)
+        val endInset = dpPx(1f).coerceIn(1f, 4f)
         val edgeMargin = dpPx(2f).coerceIn(2f, 10f)
 
         if (trackRight <= trackLeft + dpPx(24f)) {
@@ -1903,14 +2008,12 @@ class DisplayClarityService : AccessibilityService() {
             isLocateApp -> false
             else -> (liveOrderCardLanguage == "ar")
         }
-        if (retryAttempt == 1 && detectedThumbOnRight == null) {
-            preferRtl = !preferRtl
-        } else if (retryAttempt >= 2) {
+        if (retryAttempt >= 1 && detectedThumbOnRight == null) {
             preferRtl = !preferRtl
         }
 
-        val retryStartShift = if (retryAttempt >= 1) dpPx(10f) else 0f
-        val startX = if (detectedThumbRect != null && retryAttempt == 0) {
+        val retryStartShift = if (retryAttempt >= 1) dpPx(8f) else 0f
+        val startX = if (detectedThumbRect != null) {
             cy = detectedThumbRect.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
             detectedThumbRect.centerX().toFloat().coerceIn(edgeMargin, screenWidth - edgeMargin)
         } else if (preferRtl) {
@@ -1925,27 +2028,26 @@ class DisplayClarityService : AccessibilityService() {
             (trackRight - endInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
         }
 
-        val frameMs = 1000f / cachedDisplayRefreshHz
         val strokeDurationMs = if (retryAttempt > 0) {
-            114L + rndLong(3L, 16L)
+            rndLong(260L, 315L)
         } else {
-            (frameMs * 5.2f).toLong().coerceIn(78L, 94L) + rndLong(0L, 11L)
+            rndLong(185L, 235L)
         }
 
-        val startJitterX = (startX + dpPx(rndFloat(-1.8f, 1.8f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val startJitterY = (cy + dpPx(rndFloat(-1.4f, 1.4f))).coerceIn(2f, screenHeight - 2f)
-        val endJitterX = (endX + dpPx(rndFloat(-1.2f, 1.2f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val endJitterY = (cy + dpPx(rndFloat(-1.2f, 1.2f))).coerceIn(2f, screenHeight - 2f)
+        val startJitterX = (startX + dpPx(rndFloat(-1.4f, 1.4f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
+        val startJitterY = (cy + dpPx(rndFloat(-1.2f, 1.2f))).coerceIn(2f, screenHeight - 2f)
+        val endJitterX = (endX + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
+        val endJitterY = (cy + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(2f, screenHeight - 2f)
         val dxSpan = endJitterX - startJitterX
-        val t1 = rndFloat(0.24f, 0.36f)
-        val t2 = rndFloat(0.66f, 0.80f)
+        val t1 = rndFloat(0.14f, 0.22f)
+        val t2 = rndFloat(0.68f, 0.82f)
         val arcSign1 = if (ThreadLocalRandom.current().nextBoolean()) 1f else -1f
         val arcSign2 = if (ThreadLocalRandom.current().nextFloat() < 0.65f) -arcSign1 else arcSign1
         val c1x = (startJitterX + dxSpan * t1).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val c1y = (startJitterY + arcSign1 * dpPx(rndFloat(1.2f, 2.8f))).coerceIn(2f, screenHeight - 2f)
+        val c1y = (startJitterY + arcSign1 * dpPx(rndFloat(0.9f, 2.2f))).coerceIn(2f, screenHeight - 2f)
         val c2x = (startJitterX + dxSpan * t2).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val c2y = (endJitterY + arcSign2 * dpPx(rndFloat(0.6f, 1.9f))).coerceIn(2f, screenHeight - 2f)
-        val settleShift = dpPx(rndFloat(1.0f, 2.2f))
+        val c2y = (endJitterY + arcSign2 * dpPx(rndFloat(0.6f, 1.8f))).coerceIn(2f, screenHeight - 2f)
+        val settleShift = dpPx(rndFloat(2.0f, 4.5f))
         val settleX = if (preferRtl) (endJitterX - settleShift).coerceIn(edgeMargin, screenWidth - edgeMargin) else (endJitterX + settleShift).coerceIn(edgeMargin, screenWidth - edgeMargin)
         val settleY = (endJitterY + dpPx(rndFloat(-0.6f, 0.6f))).coerceIn(2f, screenHeight - 2f)
 
@@ -2052,7 +2154,7 @@ class DisplayClarityService : AccessibilityService() {
                 !generalDistancePattern.matcher(trimmed).find() &&
                 !payoutPattern.matcher(trimmed).find() &&
                 !orderIdPattern.matcher(trimmed).find() &&
-                !ACCEPT_BUTTON_KEYWORDS.any { trimmed.contains(it, ignoreCase = true) } &&
+                !ACCEPT_BUTTON_KEYWORDS.any { trimmed.contains(it, ignoreCase = true) || normalizeForMatch(trimmed).contains(it) } &&
                 !trimmed.contains("توصيل", true) &&
                 !trimmed.contains("طلب", true) &&
                 !trimmed.contains("رفض", true) &&

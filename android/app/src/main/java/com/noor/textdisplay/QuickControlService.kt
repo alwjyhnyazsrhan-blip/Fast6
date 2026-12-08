@@ -242,7 +242,15 @@ class QuickControlService : Service() {
                     Toast.makeText(this@QuickControlService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                prefs.edit().putBoolean("helper_active", next).apply()
+                val editor = prefs.edit().putBoolean("helper_active", next)
+                if (next &&
+                    !prefs.getBoolean("auto_accept", true) &&
+                    !prefs.getBoolean("auto_reject", false) &&
+                    !prefs.getBoolean("test_mode", false)
+                ) {
+                    editor.putBoolean("auto_accept", true)
+                }
+                editor.apply()
                 DisplayClarityService.syncFromPreferences(this@QuickControlService)
                 syncMonitoringService(next)
                 notifyStateChanged()
