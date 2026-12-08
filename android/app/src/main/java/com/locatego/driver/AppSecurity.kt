@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -174,7 +174,7 @@ object AppSecurity {
      * التحقق من سلامة الحزمة واسم التطبيق ضد التعديل وإعادة الحزم (Repackaging Protection)
      */
     fun verifyPackageIntegrity(context: Context): Boolean {
-        return context.packageName == "com.noor.textdisplay" || context.packageName == "com.noor.textdisplay.debug"
+        return context.packageName == "com.locatego.driver"
     }
 
     /**

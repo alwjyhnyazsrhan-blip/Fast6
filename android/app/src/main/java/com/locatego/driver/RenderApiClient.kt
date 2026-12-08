@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.content.Context
 import android.provider.Settings
@@ -113,7 +113,7 @@ class RenderApiClient(private val context: Context) {
                     .get()
                     .header("Connection", "Keep-Alive")
                     .header("Accept", "application/json")
-                    .header("User-Agent", "TextDisplay-Android/1.0")
+                    .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
                     .header("X-Device-Id", deviceId)
                     .header("X-Timestamp", timestamp.toString())
                     .header("X-Nonce", nonce)
@@ -210,7 +210,7 @@ class RenderApiClient(private val context: Context) {
                 .url("$url/api/orders/evaluate")
                 .post(body)
                 .header("Connection", "Keep-Alive")
-                .header("User-Agent", "TextDisplay-Android/1.0")
+                .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
                 .header("X-Device-Id", deviceId)
                 .header("X-Timestamp", timestamp.toString())
                 .header("X-Nonce", nonce)
@@ -268,7 +268,7 @@ class RenderApiClient(private val context: Context) {
                 .url("$url/api/location")
                 .post(body)
                 .header("Connection", "Keep-Alive")
-                .header("User-Agent", "TextDisplay-Android/1.0")
+                .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
                 .header("X-Device-Id", deviceId)
                 .header("X-Timestamp", timestamp.toString())
                 .header("X-Nonce", nonce)

@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.annotation.SuppressLint
 import android.app.Service
@@ -55,7 +55,7 @@ class FloatingOverlayService : Service() {
     private var isRefreshingUi = false
 
     companion object {
-        const val ACTION_STATE_CHANGED = "com.noor.textdisplay.STATE_CHANGED"
+        const val ACTION_STATE_CHANGED = "com.locatego.driver.STATE_CHANGED"
         var isOverlayShowing = false
             private set
     }
@@ -194,7 +194,7 @@ class FloatingOverlayService : Service() {
             setPadding(0, 0, 0, dp(8))
         }
         val badgeTv = TextView(this).apply {
-            text = "T"
+            text = "L"
             gravity = Gravity.CENTER
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
@@ -206,7 +206,7 @@ class FloatingOverlayService : Service() {
             }
         }
         val titleTv = TextView(this).apply {
-            text = "التحكم السريع"
+            text = "تحكم لوكيت السريع"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -246,12 +246,8 @@ class FloatingOverlayService : Service() {
                     Toast.makeText(this@FloatingOverlayService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                val editor = prefs.edit().putBoolean("helper_active", next)
-                if (next && !prefs.getBoolean("auto_accept", true) && !prefs.getBoolean("auto_reject", false) && !prefs.getBoolean("test_mode", false)) {
-                    editor.putBoolean("auto_accept", true)
-                }
-                editor.apply()
-                DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
+                prefs.edit().putBoolean("helper_active", next).apply()
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
                 syncMonitoringService(next)
                 notifyStateChanged()
                 refreshUiFromPrefs()
@@ -312,7 +308,7 @@ class FloatingOverlayService : Service() {
 
         val (acceptRow, acceptSw) = makeSwitchRow("القبول التلقائي", "قبول الطلب عند استيفاء الشروط") { checked ->
             prefs.edit().putBoolean("auto_accept", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
             refreshPillDisplay()
         }
@@ -320,7 +316,7 @@ class FloatingOverlayService : Service() {
 
         val (rejectRow, rejectSw) = makeSwitchRow("الرفض التلقائي", "الضغط على رفض عند تجاوز الحد") { checked ->
             prefs.edit().putBoolean("auto_reject", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
             refreshPillDisplay()
         }
@@ -328,7 +324,7 @@ class FloatingOverlayService : Service() {
 
         val (testRow, testSw) = makeSwitchRow("وضع الاختبار", "عرض القرار بالسجل فقط بدون نقر") { checked ->
             prefs.edit().putBoolean("test_mode", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
             refreshPillDisplay()
         }
@@ -355,7 +351,7 @@ class FloatingOverlayService : Service() {
 
         val (distRow, distSw) = makeSwitchRow("تفعيل قاعدة المسافة", "اشتراط مسافة المطعم والعميل معاً") { checked ->
             prefs.edit().putBoolean("distance_rule_enabled", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
         }
         distanceRuleSwitch = distSw
@@ -464,7 +460,7 @@ class FloatingOverlayService : Service() {
                     .putFloat("max_pickup_distance_km", pKm)
                     .putFloat("max_distance_km", dKm)
                     .commit()
-                DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
                 notifyStateChanged()
                 Toast.makeText(this@FloatingOverlayService, "تم حفظ الإعدادات بنجاح", Toast.LENGTH_SHORT).show()
                 toggleExpanded(false)
@@ -489,7 +485,7 @@ class FloatingOverlayService : Service() {
                     .putFloat("max_pickup_distance_km", 1.5f)
                     .putFloat("max_distance_km", 3.0f)
                     .commit()
-                DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
                 refreshUiFromPrefs()
                 notifyStateChanged()
                 Toast.makeText(this@FloatingOverlayService, "تمت إعادة الضبط الافتراضي", Toast.LENGTH_SHORT).show()
@@ -589,8 +585,6 @@ class FloatingOverlayService : Service() {
     private fun refreshPillDisplay() {
         val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
-        val autoAccept = prefs.getBoolean("auto_accept", true)
-        val autoReject = prefs.getBoolean("auto_reject", false)
         val testMode = prefs.getBoolean("test_mode", false)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
         val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
@@ -598,8 +592,6 @@ class FloatingOverlayService : Service() {
         val dotColor = when {
             !helperActive -> "#F43F5E"
             testMode -> "#F59E0B"
-            !autoAccept && autoReject -> "#F59E0B"
-            !autoAccept && !autoReject -> "#F43F5E"
             else -> "#10B981"
         }
         (pillStatusDot?.background as? GradientDrawable)?.setColor(Color.parseColor(dotColor))
@@ -608,8 +600,6 @@ class FloatingOverlayService : Service() {
         val stateWord = when {
             !helperActive -> "متوقف"
             testMode -> "اختبار"
-            !autoAccept && autoReject -> "رفض فقط"
-            !autoAccept && !autoReject -> "متوقف"
             else -> "نشط"
         }
         pillText?.text = String.format(java.util.Locale.US, "⚡ %s • %.1f | %.1f كم", stateWord, pickupKm, deliveryKm)

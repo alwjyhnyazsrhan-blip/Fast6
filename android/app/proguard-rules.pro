@@ -42,7 +42,7 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
--keep class com.noor.textdisplay.LocateGoNativeBridge {
+-keep class com.locatego.driver.LocateGoNativeBridge {
     public <init>(...);
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -99,5 +99,5 @@
 # 8. INTERNAL SECURITY & CRYPTO (Obfuscate completely!)
 # -----------------------------------------------------------------------
 # Force maximum obfuscation on internal helper classes
--keep,allowobfuscation,allowoptimization class com.noor.textdisplay.AppSecurity { *; }
--keep,allowobfuscation,allowoptimization class com.noor.textdisplay.RenderApiClient { *; }
+-keep,allowobfuscation,allowoptimization class com.locatego.driver.AppSecurity { *; }
+-keep,allowobfuscation,allowoptimization class com.locatego.driver.RenderApiClient { *; }

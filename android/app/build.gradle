@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.noor.textdisplay"
+    namespace = "com.locatego.driver"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.noor.textdisplay"
+        applicationId = "com.locatego.driver"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

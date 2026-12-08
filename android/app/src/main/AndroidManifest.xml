@@ -53,33 +53,32 @@
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
-        android:icon="@android:drawable/ic_menu_view"
+        android:icon="@android:drawable/ic_dialog_map"
         android:label="@string/app_name"
         android:resizeableActivity="true"
-        android:roundIcon="@android:drawable/ic_menu_view"
+        android:roundIcon="@android:drawable/ic_dialog_map"
         android:supportsRtl="true"
-        android:theme="@style/Theme.TextDisplay"
+        android:theme="@style/Theme.LocateGoDriver"
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
-        <!-- واجهة التطبيق الرئيسية -->
+        <!-- واجهة التحكم الرئيسية لتطبيق Locate Go -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.TextDisplay">
+            android:theme="@style/Theme.LocateGoDriver">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- خدمة تحسين وضوح وقراءة النصوص -->
+        <!-- خدمة إمكانية الوصول لقراءة شاشة تطبيقات التوصيل والنقر التلقائي -->
         <service
-            android:name=".DisplayClarityService"
-            android:label="@string/accessibility_service_label"
+            android:name=".LocateGoAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

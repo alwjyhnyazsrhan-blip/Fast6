@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TextDisplay"
+rootProject.name = "LocateGoDriver"
 include(":app")

@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.content.Context
 import android.content.Intent
@@ -15,7 +15,7 @@ import java.util.TimeZone
  * يعمل محلياً 100% بدون الحاجة للإنترنت ويزامن الواجهة لحظياً.
  */
 object DecisionLogStore {
-    const val ACTION_DECISION_LOGGED = "com.noor.textdisplay.DECISION_LOGGED"
+    const val ACTION_DECISION_LOGGED = "com.locatego.driver.DECISION_LOGGED"
     const val EXTRA_DECISION_JSON = "decision_json"
     private const val PREFS_NAME = "locate_go_orders_prefs"
     private const val KEY_DECISIONS = "decisions_json"
