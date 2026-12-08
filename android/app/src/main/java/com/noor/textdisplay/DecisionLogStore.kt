@@ -17,7 +17,6 @@ import java.util.TimeZone
 object DecisionLogStore {
     const val ACTION_DECISION_LOGGED = "com.noor.textdisplay.DECISION_LOGGED"
     const val EXTRA_DECISION_JSON = "decision_json"
-    private const val PREFS_NAME = "locate_go_orders_prefs"
     private const val KEY_DECISIONS = "decisions_json"
     private const val MAX_ITEMS = 100
 
@@ -39,17 +38,17 @@ object DecisionLogStore {
         deliveryDistanceKm: Double?,
         distanceKm: Double,
         payoutSar: Double,
-        status: String, // "accepted" | "rejected"
-        actionMode: String, // "auto_accepted" | "auto_rejected" | "test_accepted" | "test_rejected" | "skipped"
+        status: String,
+        actionMode: String,
         rejectionReason: String?,
         autoAccepted: Boolean
     ): JSONObject {
         val entry = JSONObject().apply {
-            put("id", "ord-${System.currentTimeMillis()}-${(100..999).random()}")
+            put("id", "item-${System.currentTimeMillis()}-${(100..999).random()}")
             put("deviceId", deviceId)
             put("appName", appName)
-            put("storeName", storeName.ifBlank { "متجر العرض" })
-            put("customerDistrict", customerDistrict ?: "عرض مباشر")
+            put("storeName", storeName.ifBlank { "عرض" })
+            put("customerDistrict", customerDistrict ?: "مباشر")
             put("distanceKm", (kotlin.math.round(distanceKm * 10.0) / 10.0))
             if (pickupDistanceKm != null) {
                 put("pickupDistanceKm", (kotlin.math.round(pickupDistanceKm * 10.0) / 10.0))
@@ -69,7 +68,7 @@ object DecisionLogStore {
 
         synchronized(lock) {
             try {
-                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val prefs = context.getSharedPreferences(S.pOrdersPrefs, Context.MODE_PRIVATE)
                 val existingRaw = prefs.getString(KEY_DECISIONS, "[]") ?: "[]"
                 val existingArr = try { JSONArray(existingRaw) } catch (_: Exception) { JSONArray() }
                 val updatedArr = JSONArray()
@@ -96,7 +95,7 @@ object DecisionLogStore {
     fun getDecisionsJson(context: Context): String {
         synchronized(lock) {
             return try {
-                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val prefs = context.getSharedPreferences(S.pOrdersPrefs, Context.MODE_PRIVATE)
                 prefs.getString(KEY_DECISIONS, "[]") ?: "[]"
             } catch (_: Exception) {
                 "[]"
@@ -107,7 +106,7 @@ object DecisionLogStore {
     fun clearDecisions(context: Context) {
         synchronized(lock) {
             try {
-                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                context.getSharedPreferences(S.pOrdersPrefs, Context.MODE_PRIVATE)
                     .edit()
                     .putString(KEY_DECISIONS, "[]")
                     .apply()

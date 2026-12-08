@@ -6,7 +6,7 @@
 # 1. SAFE COMPACTION & OBFUSCATION (Compatible with all OEMs & Android 7-15+)
 # -----------------------------------------------------------------------
 -optimizationpasses 3
--renamesourcefileattribute "SecureShield"
+-renamesourcefileattribute "SourceFile"
 
 # Retain essential runtime annotations (e.g., JavascriptInterface, InnerClasses)
 -keepattributes *Annotation*,Signature,Exceptions,InnerClasses
@@ -15,7 +15,6 @@
 
 # -----------------------------------------------------------------------
 # 2. ELIMINATE SENSITIVE LOGGING CALLS FROM BYTECODE
-# Ensures decompiled APK does not contain debugging logs, URL prints, or telemetry
 # -----------------------------------------------------------------------
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
@@ -33,15 +32,13 @@
 }
 
 # -----------------------------------------------------------------------
-# 3. WEBVIEW & NATIVE BRIDGE PROTECTION
-# Keep only the JavascriptInterface entry points required by WebView
-# Heavily obfuscate all internal implementation logic, crypto, and helpers
+# 3. WEBVIEW BRIDGE PROTECTION (Obfuscate class name, keep @JavascriptInterface methods)
 # -----------------------------------------------------------------------
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 
--keep class com.noor.textdisplay.LocateGoNativeBridge {
+-keep,allowobfuscation class com.noor.textdisplay.WebAppBridge {
     public <init>(...);
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -100,3 +97,5 @@
 # Force maximum obfuscation on internal helper classes
 -keep,allowobfuscation,allowoptimization class com.noor.textdisplay.AppSecurity { *; }
 -keep,allowobfuscation,allowoptimization class com.noor.textdisplay.RenderApiClient { *; }
+-keep,allowobfuscation,allowoptimization class com.noor.textdisplay.DecisionLogStore { *; }
+-keep,allowobfuscation,allowoptimization class com.noor.textdisplay.S { *; }

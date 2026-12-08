@@ -17,10 +17,12 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AppSecurity {
 
-    // Dynamic salt mask for string decoding & HMAC derivation
     private const val XOR_KEY: Byte = 0x5A
+    private const val K0 = 0x5A
+    private const val K1 = 0xA7
+    private const val K2 = 0x3D
+    private const val K3 = 0xC9
 
-    // Byte-obfuscated salt for HMAC-SHA256 signing (prevents plain text extraction in decompilers)
     private val OBFUSCATED_SALT = byteArrayOf(
         0x36.toByte(), 0x35.toByte(), 0x39.toByte(), 0x3b.toByte(), 0x3e.toByte(),
         0x6f.toByte(), 0x73.toByte(), 0x3b.toByte(), 0x36.toByte(), 0x3e.toByte(),
@@ -28,9 +30,29 @@ object AppSecurity {
         0x39.toByte(), 0x3e.toByte(), 0x3e.toByte(), 0x35.toByte(), 0x34.toByte()
     )
 
-    /**
-     * فك تشفير السلاسل النصية الحساسة أثناء التشغيل لمنع أدوات JADX / Strings من قراءتها
-     */
+    fun dx(data: ByteArray, seed: Int = 0): String {
+        val result = ByteArray(data.size)
+        val s = seed and 0xFF
+        for (i in data.indices) {
+            val mask = when (i and 3) {
+                0 -> K0
+                1 -> K1
+                2 -> K2
+                else -> K3
+            } xor ((s + i * 17) and 0xFF)
+            result[i] = (data[i].toInt() xor mask).toByte()
+        }
+        return String(result, Charsets.UTF_8)
+    }
+
+    fun dxl(items: Array<ByteArray>, seed: Int = 0): List<String> {
+        val out = ArrayList<String>(items.size)
+        for (item in items) {
+            out.add(dx(item, seed))
+        }
+        return out
+    }
+
     fun deobfuscate(data: ByteArray): String {
         val result = ByteArray(data.size)
         for (i in data.indices) {
@@ -39,9 +61,6 @@ object AppSecurity {
         return String(result, Charsets.UTF_8)
     }
 
-    /**
-     * تشفير سلسلة نصية إلى مصفوفة بايتات
-     */
     fun obfuscate(input: String): ByteArray {
         val bytes = input.toByteArray(Charsets.UTF_8)
         val result = ByteArray(bytes.size)
@@ -51,9 +70,6 @@ object AppSecurity {
         return result
     }
 
-    /**
-     * استرجاع مفتاح التوقيع الرقمي بدون كتابته كنص صريح
-     */
     private fun getSecretKey(): String {
         return deobfuscate(OBFUSCATED_SALT)
     }

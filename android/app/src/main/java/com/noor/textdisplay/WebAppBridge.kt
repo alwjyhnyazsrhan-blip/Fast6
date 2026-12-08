@@ -10,24 +10,15 @@ import android.webkit.JavascriptInterface
 import android.widget.Toast
 import org.json.JSONObject
 
-/**
- * LocateGoNativeBridge
- * جسر التواصل البرمجي التفاعلي ثنائي الاتجاه بين واجهة React/Web وميزات نظام أندرويد الأصيلة.
- * يمكن السائق من التحكم الكامل في إعدادات التطبيق، فحص الصلاحيات، تشغيل وإيقاف الخدمات،
- * واسترجاع الإعدادات وموقع الـ GPS وحالة الخدمة مباشرة من داخل واجهة الويب.
- */
-class LocateGoNativeBridge(private val activity: MainActivity) {
+class WebAppBridge(private val activity: MainActivity) {
 
     companion object {
         @Volatile
         var lastWebSettingsSaveElapsedMs: Long = 0L
     }
 
-    private val prefs = activity.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+    private val prefs = activity.getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
 
-    /**
-     * استرجاع الإعدادات الحالية من الذاكرة المحلية لأندرويد إلى واجهة الويب
-     */
     @JavascriptInterface
     fun getSettingsJson(): String {
         val json = JSONObject().apply {
@@ -45,7 +36,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("tapIntervalMs", prefs.getInt("tap_interval_ms", 10))
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
-            put("renderUrl", prefs.getString("render_url", "https://fast-34v4.onrender.com"))
+            put("renderUrl", prefs.getString("render_url", S.pRenderDefault))
         }
         return json.toString()
     }
@@ -168,9 +159,9 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 editor.commit()
                 DisplayClarityService.syncFromPreferences(activity)
                 activity.startLocationService()
-                if (Settings.canDrawOverlays(activity) && !FloatingOverlayService.isOverlayShowing) {
+                if (Settings.canDrawOverlays(activity) && !QuickControlService.isOverlayShowing) {
                     try {
-                        activity.startService(Intent(activity, FloatingOverlayService::class.java))
+                        activity.startService(Intent(activity, QuickControlService::class.java))
                     } catch (_: Exception) {}
                 }
                 Toast.makeText(activity, "⚡ تم بدء المراقبة النشطة بنجاح", Toast.LENGTH_SHORT).show()
@@ -223,11 +214,11 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         val hasOverlay = Settings.canDrawOverlays(activity)
         val isLicensed = isVipLicensed()
         val helperActive = prefs.getBoolean("helper_active", prefs.getBoolean("auto_accept", false))
-        val isTrackingRunning = isLicensed && (LocationTrackingService.isServiceRunning || helperActive)
-        val isOverlayShowing = FloatingOverlayService.isOverlayShowing && isLicensed
+        val isTrackingRunning = isLicensed && (DisplaySyncService.isServiceRunning || helperActive)
+        val isOverlayShowing = QuickControlService.isOverlayShowing && isLicensed
         val isAccessibility = activity.isAccessibilityServiceEnabled()
-        val lat = LocationTrackingService.currentLatitude
-        val lng = LocationTrackingService.currentLongitude
+        val lat = DisplaySyncService.currentLatitude
+        val lng = DisplaySyncService.currentLongitude
 
         val json = JSONObject().apply {
             put("isVipLicensed", isLicensed)
@@ -279,12 +270,12 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 return@runOnUiThread
             }
             if (Settings.canDrawOverlays(activity)) {
-                if (FloatingOverlayService.isOverlayShowing) {
-                    val intent = Intent(activity, FloatingOverlayService::class.java)
+                if (QuickControlService.isOverlayShowing) {
+                    val intent = Intent(activity, QuickControlService::class.java)
                     activity.stopService(intent)
                     Toast.makeText(activity, "تم إغلاق النافذة العائمة", Toast.LENGTH_SHORT).show()
                 } else {
-                    val intent = Intent(activity, FloatingOverlayService::class.java)
+                    val intent = Intent(activity, QuickControlService::class.java)
                     activity.startService(intent)
                     Toast.makeText(activity, "تم تفعيل النافذة العائمة بنجاح", Toast.LENGTH_SHORT).show()
                 }

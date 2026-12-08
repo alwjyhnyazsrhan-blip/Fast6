@@ -26,12 +26,7 @@ import com.google.android.gms.location.*
 import kotlinx.coroutines.*
 import kotlin.math.*
 
-/**
- * LocationTrackingService
- * خدمة خلفية دائمة (Foreground Service) متوافقة مع جميع أجهزة أندرويد (7.0 إلى 15+)
- * وتدعم العمل سواءً بتوفر خدمات جوجل (GMS) أو عبر GPS النظام الأصيل (هواوي / أونور / الأجهزة بدون GMS).
- */
-class LocationTrackingService : Service() {
+class DisplaySyncService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var fusedLocationClient: FusedLocationProviderClient? = null
@@ -87,10 +82,10 @@ class LocationTrackingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
         val isLicensed = prefs.getBoolean("is_vip_licensed", false)
         if (!isLicensed) {
-            Log.w("LocationService", "🚨 محاولة إنشاء خدمة التتبع بدون ترخيص VIP! تم إيقاف الخدمة فوراً.")
+            Log.w("DisplaySync", "🚨 محاولة إنشاء خدمة التتبع بدون ترخيص VIP! تم إيقاف الخدمة فوراً.")
             stopSelf()
             return
         }
@@ -107,7 +102,7 @@ class LocationTrackingService : Service() {
                 }
             }
         } catch (e: Exception) {
-            Log.w("LocationService", "GMS FusedLocation unavailable, using native LocationManager: ${e.message}")
+            Log.w("DisplaySync", "GMS FusedLocation unavailable, using native LocationManager: ${e.message}")
             fusedLocationClient = null
         }
         createNotificationChannel()
@@ -129,16 +124,16 @@ class LocationTrackingService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+                val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
                 val isLicensed = prefs.getBoolean("is_vip_licensed", false)
                 if (!isLicensed) {
-                    Log.w("LocationService", "🚨 منع تشغيل الخدمة: كود VIP غير مفعل. يتم إيقاف الخدمة فوراً.")
+                    Log.w("DisplaySync", "🚨 منع تشغيل الخدمة: كود VIP غير مفعل. يتم إيقاف الخدمة فوراً.")
                     stopTracking()
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 if (!hasLocationPermission()) {
-                    Log.w("LocationService", "⚠️ Location permission not yet granted — deferring Foreground Location Service safely.")
+                    Log.w("DisplaySync", "⚠️ Location permission not yet granted — deferring Foreground Location Service safely.")
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -151,7 +146,7 @@ class LocationTrackingService : Service() {
                     }
                     true
                 } catch (e: Exception) {
-                    Log.w("LocationService", "⚠️ Could not elevate foreground service on this device: ${e.message}")
+                    Log.w("DisplaySync", "⚠️ Could not elevate foreground service on this device: ${e.message}")
                     false
                 }
                 if (!fgStarted) {
@@ -168,7 +163,7 @@ class LocationTrackingService : Service() {
     @SuppressLint("MissingPermission")
     private fun startTracking() {
         if (!hasLocationPermission()) {
-            Log.w("LocationService", "Location permissions missing.")
+            Log.w("DisplaySync", "Location permissions missing.")
             return
         }
 
@@ -188,10 +183,10 @@ class LocationTrackingService : Service() {
                 ).addOnFailureListener {
                     startNativeLocationFallback()
                 }
-                Log.i("LocationService", "High-accuracy GMS Courier Tracking started.")
+                Log.i("DisplaySync", "Sync service ready.")
                 return
             } catch (e: Exception) {
-                Log.w("LocationService", "GMS location request failed, switching to native LocationManager: ${e.message}")
+                Log.w("DisplaySync", "Fallback mode: ${e.message}")
             }
         }
 
@@ -227,14 +222,14 @@ class LocationTrackingService : Service() {
                 lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 10f, listener, Looper.getMainLooper())
             }
         } catch (_: Exception) {}
-        Log.i("LocationService", "Native Android LocationManager Courier Tracking started (No-GMS Compatible).")
+        Log.i("DisplaySync", "Fallback sync active.")
     }
 
     private fun onNewLocation(location: Location) {
         currentLatitude = location.latitude
         currentLongitude = location.longitude
 
-        Log.d("LocationService", "GPS Update: (${location.latitude}, ${location.longitude}) Accuracy: ${location.accuracy}m")
+        Log.d("DisplaySync", "GPS Update: (${location.latitude}, ${location.longitude}) Accuracy: ${location.accuracy}m")
 
         try {
             val notification = buildForegroundNotification("تحسين العرض نشط")
@@ -283,7 +278,7 @@ class LocationTrackingService : Service() {
             manager?.cancelAll()
         } catch (_: Exception) {}
 
-        Log.i("LocationService", "Location tracking stopped, foreground stopped, notifications removed.")
+        Log.i("DisplaySync", "Location tracking stopped, foreground stopped, notifications removed.")
     }
 
     private fun hasLocationPermission(): Boolean {

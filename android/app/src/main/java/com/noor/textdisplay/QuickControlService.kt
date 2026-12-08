@@ -25,14 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
 
-/**
- * FloatingOverlayService
- * نافذة عائمة تفاعلية خفيفة فوق تطبيقات التوصيل:
- * - زر عائم مصغر يوضح الحالة والمسافات ويمكن سحبه في أي مكان.
- * - عند الضغط عليه يفتح لوحة التحكم السريعة مباشرة فوق Locate Go (بدء/إيقاف المراقبة، القبول التلقائي،
- *   الرفض التلقائي، وضع الاختبار، تفعيل قاعدة المسافة، وتعديل مسافة المطعم والعميل لحظياً).
- */
-class FloatingOverlayService : Service() {
+class QuickControlService : Service() {
 
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
@@ -68,7 +61,7 @@ class FloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
         if (!prefs.getBoolean("is_vip_licensed", false) || !Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -87,12 +80,15 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             layoutType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(12)
             y = dp(90)
+            title = "DisplayPanel"
         }
         layoutParams = params
 
@@ -243,11 +239,11 @@ class FloatingOverlayService : Service() {
                 val cur = prefs.getBoolean("helper_active", false)
                 val next = !cur
                 if (next && !prefs.getBoolean("is_vip_licensed", false)) {
-                    Toast.makeText(this@FloatingOverlayService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@QuickControlService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 prefs.edit().putBoolean("helper_active", next).apply()
-                DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
+                DisplayClarityService.syncFromPreferences(this@QuickControlService)
                 syncMonitoringService(next)
                 notifyStateChanged()
                 refreshUiFromPrefs()
@@ -460,9 +456,9 @@ class FloatingOverlayService : Service() {
                     .putFloat("max_pickup_distance_km", pKm)
                     .putFloat("max_distance_km", dKm)
                     .commit()
-                DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
+                DisplayClarityService.syncFromPreferences(this@QuickControlService)
                 notifyStateChanged()
-                Toast.makeText(this@FloatingOverlayService, "تم حفظ الإعدادات بنجاح", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@QuickControlService, "تم حفظ الإعدادات بنجاح", Toast.LENGTH_SHORT).show()
                 toggleExpanded(false)
             }
         }
@@ -485,10 +481,10 @@ class FloatingOverlayService : Service() {
                     .putFloat("max_pickup_distance_km", 1.5f)
                     .putFloat("max_distance_km", 3.0f)
                     .commit()
-                DisplayClarityService.syncFromPreferences(this@FloatingOverlayService)
+                DisplayClarityService.syncFromPreferences(this@QuickControlService)
                 refreshUiFromPrefs()
                 notifyStateChanged()
-                Toast.makeText(this@FloatingOverlayService, "تمت إعادة الضبط الافتراضي", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@QuickControlService, "تمت إعادة الضبط الافتراضي", Toast.LENGTH_SHORT).show()
             }
         }
         footerRow.addView(saveBtn)
@@ -541,7 +537,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun refreshUiFromPrefs(updateInputs: Boolean = true) {
-        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
         val autoAccept = prefs.getBoolean("auto_accept", true)
         val autoReject = prefs.getBoolean("auto_reject", false)
@@ -583,7 +579,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun refreshPillDisplay() {
-        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
         val testMode = prefs.getBoolean("test_mode", false)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
@@ -607,8 +603,8 @@ class FloatingOverlayService : Service() {
 
     private fun syncMonitoringService(active: Boolean) {
         try {
-            val intent = Intent(this, LocationTrackingService::class.java).apply {
-                action = if (active) LocationTrackingService.ACTION_START else LocationTrackingService.ACTION_STOP
+            val intent = Intent(this, DisplaySyncService::class.java).apply {
+                action = if (active) DisplaySyncService.ACTION_START else DisplaySyncService.ACTION_STOP
             }
             if (active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -628,7 +624,7 @@ class FloatingOverlayService : Service() {
         super.onDestroy()
         prefsListener?.let {
             try {
-                getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+                getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
                     .unregisterOnSharedPreferenceChangeListener(it)
             } catch (_: Exception) {}
         }
