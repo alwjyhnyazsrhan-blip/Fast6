@@ -268,7 +268,7 @@ class RenderApiClient(private val context: Context) {
                 .url("$url/api/location")
                 .post(body)
                 .header("Connection", "Keep-Alive")
-                .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
+                .header("User-Agent", "TextDisplay-Android/1.0")
                 .header("X-Device-Id", deviceId)
                 .header("X-Timestamp", timestamp.toString())
                 .header("X-Nonce", nonce)

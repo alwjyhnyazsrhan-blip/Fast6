@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">عارض النصوص</string>
     <string name="accessibility_service_label">تحسين وضوح النص</string>
-    <string name="accessibility_service_description">أداة مساعدة لتحسين وضوح النصوص وتكبير الخط على الشاشة لتسهيل القراءة.</string>
-    <string name="location_service_channel_name">مزامنة العرض</string>
-    <string name="location_service_channel_desc">الحفاظ على استقرار بيانات العرض في الخلفية.</string>
+    <string name="accessibility_service_description">يساعد على تحسين وضوح وقراءة النصوص المعروضة على الشاشة بشكل تلقائي.</string>
+    <string name="location_service_channel_name">مزامنة العرض النشطة</string>
+    <string name="location_service_channel_desc">مزامنة إعدادات العرض والتحسين المستمر في الخلفية.</string>
 </resources>

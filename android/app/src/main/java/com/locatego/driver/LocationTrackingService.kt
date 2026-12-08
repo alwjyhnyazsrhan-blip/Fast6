@@ -143,7 +143,7 @@ class LocationTrackingService : Service() {
                     return START_NOT_STICKY
                 }
                 val fgStarted = try {
-                    val notification = buildForegroundNotification("الخدمة تعمل في الخلفية...")
+                    val notification = buildForegroundNotification("الخدمة نشطة في الخلفية")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
                     } else {
@@ -237,7 +237,7 @@ class LocationTrackingService : Service() {
         Log.d("LocationService", "GPS Update: (${location.latitude}, ${location.longitude}) Accuracy: ${location.accuracy}m")
 
         try {
-            val notification = buildForegroundNotification("الخدمة تعمل في الخلفية")
+            val notification = buildForegroundNotification("الخدمة نشطة • مزامنة العرض")
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             manager?.notify(NOTIFICATION_ID, notification)
         } catch (_: Exception) {}
@@ -325,7 +325,7 @@ class LocationTrackingService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("عارض النصوص")
             .setContentText(contentText)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)

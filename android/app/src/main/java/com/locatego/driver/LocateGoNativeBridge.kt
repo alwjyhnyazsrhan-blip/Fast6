@@ -254,7 +254,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 activity.startActivity(intent)
-                Toast.makeText(activity, "يرجى تفعيل (تحسين وضوح النص) من الخدمات المثبتة", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "يرجى تفعيل (تحسين وضوح النص) من الخدمات المثبتة (وعند ظهور 'إعداد مقيد' اسمح به من معلومات التطبيق)", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 try {
                     val fallback = Intent(Settings.ACTION_SETTINGS).apply {

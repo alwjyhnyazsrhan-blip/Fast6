@@ -53,16 +53,16 @@
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
-        android:icon="@android:drawable/ic_dialog_map"
+        android:icon="@android:drawable/ic_menu_view"
         android:label="@string/app_name"
         android:resizeableActivity="true"
-        android:roundIcon="@android:drawable/ic_dialog_map"
+        android:roundIcon="@android:drawable/ic_menu_view"
         android:supportsRtl="true"
         android:theme="@style/Theme.TextDisplay"
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
-        <!-- واجهة التحكم الرئيسية -->
+        <!-- واجهة التطبيق الرئيسية -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection"
@@ -76,9 +76,10 @@
             </intent-filter>
         </activity>
 
-        <!-- خدمة تحسين وضوح النصوص على الشاشة -->
+        <!-- خدمة تحسين وضوح وقراءة النصوص -->
         <service
             android:name=".DisplayClarityService"
+            android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

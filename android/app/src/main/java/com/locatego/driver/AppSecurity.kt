@@ -174,8 +174,7 @@ object AppSecurity {
      * التحقق من سلامة الحزمة واسم التطبيق ضد التعديل وإعادة الحزم (Repackaging Protection)
      */
     fun verifyPackageIntegrity(context: Context): Boolean {
-        return context.packageName == "com.noor.textdisplay" ||
-            context.packageName == "com.noor.textdisplay.debug"
+        return context.packageName == "com.noor.textdisplay" || context.packageName == "com.noor.textdisplay.debug"
     }
 
     /**
