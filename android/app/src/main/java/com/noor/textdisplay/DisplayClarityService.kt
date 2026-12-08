@@ -37,31 +37,49 @@ class DisplayClarityService : AccessibilityService() {
                     S.targetPkgTokens.any { p.contains(it) }
         }
 
-        private val IGNORED_NAV_TEXTS: Set<String> by lazy { S.ignoredNav.toSet() }
+        private val bidiStripRegex = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
+        private val arabicTashkeelRegex = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
 
-        private val EXPLICIT_OFFER_SLIDER_KEYWORDS: List<String> by lazy { S.explicitSlider }
-
-        private val ACCEPT_SLIDER_KEYWORDS: List<String> by lazy { EXPLICIT_OFFER_SLIDER_KEYWORDS + listOf("اسحب") }
-
-        private val EXPLICIT_OFFER_BUTTON_KEYWORDS: List<String> by lazy { S.explicitButton }
-
-        private val ACCEPT_DIRECT_BUTTON_KEYWORDS: List<String> by lazy { EXPLICIT_OFFER_BUTTON_KEYWORDS + listOf("قبول", "accept") }
-
-        private val EXPLICIT_ORDER_ACCEPT_PHRASES: List<String> by lazy { EXPLICIT_OFFER_SLIDER_KEYWORDS + EXPLICIT_OFFER_BUTTON_KEYWORDS }
-
-        private val ALL_ACCEPT_KEYWORDS: List<String> by lazy { ACCEPT_SLIDER_KEYWORDS + ACCEPT_DIRECT_BUTTON_KEYWORDS }
-
-        private val ACCEPT_BUTTON_KEYWORDS: List<String> by lazy {
-            ALL_ACCEPT_KEYWORDS + listOf("وصول", "استلام", "تسليم", "إنهاء", "تأكيد")
+        private fun normalizeForMatch(input: String): String {
+            val stripped = input
+                .replace(bidiStripRegex, "")
+                .replace(arabicTashkeelRegex, "")
+                .lowercase()
+            val sb = StringBuilder(stripped.length)
+            for (ch in stripped) {
+                when (ch) {
+                    'أ', 'إ', 'آ' -> sb.append('ا')
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
         }
 
-        private val OFFER_SCREEN_HEADER_SIGNALS: List<String> by lazy { S.offerHeaders }
+        private val IGNORED_NAV_TEXTS: Set<String> by lazy { S.ignoredNav.toSet() }
 
-        private val FORBIDDEN_ACCEPT_BUTTON_KEYWORDS: List<String> by lazy { S.forbiddenBtns }
+        private val EXPLICIT_OFFER_SLIDER_KEYWORDS: List<String> by lazy { S.explicitSlider.map(::normalizeForMatch).distinct() }
 
-        private val ACTIVE_DELIVERY_LOCK_SIGNALS: List<String> by lazy { S.activeLock }
+        private val ACCEPT_SLIDER_KEYWORDS: List<String> by lazy { (EXPLICIT_OFFER_SLIDER_KEYWORDS + listOf("اسحب")).distinct() }
 
-        private val NON_OFFER_SCREEN_SIGNALS: List<String> by lazy { ACTIVE_DELIVERY_LOCK_SIGNALS + S.nonOfferSignals }
+        private val EXPLICIT_OFFER_BUTTON_KEYWORDS: List<String> by lazy { S.explicitButton.map(::normalizeForMatch).distinct() }
+
+        private val ACCEPT_DIRECT_BUTTON_KEYWORDS: List<String> by lazy { (EXPLICIT_OFFER_BUTTON_KEYWORDS + listOf("قبول", "اقبل", "accept")).distinct() }
+
+        private val EXPLICIT_ORDER_ACCEPT_PHRASES: List<String> by lazy { (EXPLICIT_OFFER_SLIDER_KEYWORDS + EXPLICIT_OFFER_BUTTON_KEYWORDS).distinct() }
+
+        private val ALL_ACCEPT_KEYWORDS: List<String> by lazy { (ACCEPT_SLIDER_KEYWORDS + ACCEPT_DIRECT_BUTTON_KEYWORDS).distinct() }
+
+        private val ACCEPT_BUTTON_KEYWORDS: List<String> by lazy {
+            (ALL_ACCEPT_KEYWORDS + listOf("وصول", "استلام", "تسليم", "انهاء", "تاكيد")).distinct()
+        }
+
+        private val OFFER_SCREEN_HEADER_SIGNALS: List<String> by lazy { S.offerHeaders.map(::normalizeForMatch).distinct() }
+
+        private val FORBIDDEN_ACCEPT_BUTTON_KEYWORDS: List<String> by lazy { S.forbiddenBtns.map(::normalizeForMatch).distinct() }
+
+        private val ACTIVE_DELIVERY_LOCK_SIGNALS: List<String> by lazy { S.activeLock.map(::normalizeForMatch).distinct() }
+
+        private val NON_OFFER_SCREEN_SIGNALS: List<String> by lazy { (ACTIVE_DELIVERY_LOCK_SIGNALS + S.nonOfferSignals.map(::normalizeForMatch)).distinct() }
 
         private val EXPLICIT_ACCEPT_VIEW_IDS: List<String> by lazy { S.explicitViewIds }
 
@@ -114,6 +132,8 @@ class DisplayClarityService : AccessibilityService() {
     @Volatile private var postAcceptCooldownUntilMs: Long = 0L
     @Volatile private var cooldownResumePackage: String = ""
     private var cooldownRescanJob: Job? = null
+    private var postAnimRescanJob: Job? = null
+    @Volatile private var lastPostAnimScheduleMs: Long = 0L
     private val packageLearnedRtl = ConcurrentHashMap<String, Boolean>()
 
     private val pickupDistancePattern by lazy {
@@ -146,7 +166,6 @@ class DisplayClarityService : AccessibilityService() {
     private val meterPattern by lazy {
         Pattern.compile(S.rxMeter, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
     }
-    private val bidiStripRegex = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
     private val shortMeterUnitRegex = Regex("\\d\\s*[مm](?=$|[^\\p{L}])", RegexOption.IGNORE_CASE)
 
     @Volatile private var cachedDisplayRefreshHz: Float = 60f
@@ -309,8 +328,12 @@ class DisplayClarityService : AccessibilityService() {
         if (!liveHelperActive) return
         if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
 
-        val packageName: String = event.packageName?.toString() ?: ""
-        val lowerPkg = packageName.trim().lowercase()
+        var packageName: String = event.packageName?.toString()?.trim() ?: ""
+        if (packageName.isBlank()) {
+            val activePkg = try { rootInActiveWindow?.packageName?.toString()?.trim() ?: "" } catch (_: Exception) { "" }
+            packageName = if (isTargetPackage(activePkg)) activePkg else currentForegroundPackage
+        }
+        val lowerPkg = packageName.lowercase()
 
         if (S.blockedPkgs.any { lowerPkg.contains(it) }) {
             return
@@ -343,8 +366,9 @@ class DisplayClarityService : AccessibilityService() {
             val rPkg = r.packageName?.toString() ?: ""
             rPkg.equals(packageName, ignoreCase = true) || isTargetPackage(rPkg)
         }
-        val root = activeRoot ?: findPackageWindowRoot(packageName) ?: event.source ?: return
-        inspectScreenForOrderOffer(root, packageName)
+        val srcNode = try { event.source } catch (_: Exception) { null }
+        val root = activeRoot ?: findPackageWindowRoot(packageName) ?: srcNode ?: return
+        inspectScreenForOrderOffer(root, packageName, eventSource = srcNode)
     }
 
     private fun findPackageWindowRoots(targetPackage: String): List<AccessibilityNodeInfo> {
@@ -717,7 +741,8 @@ class DisplayClarityService : AccessibilityService() {
     private fun inspectScreenForOrderOffer(
         root: AccessibilityNodeInfo,
         packageName: String,
-        cachedWindowRoots: List<AccessibilityNodeInfo>? = null
+        cachedWindowRoots: List<AccessibilityNodeInfo>? = null,
+        eventSource: AccessibilityNodeInfo? = null
     ) {
         if (isBatchGestureRunning) {
             pendingRescanAfterBatch = true
@@ -736,9 +761,15 @@ class DisplayClarityService : AccessibilityService() {
         // دورة مسح واحدة فائقة الخفة تجمع النصوص وترصد أزرار/أشرطة القبول في نفس اللحظة
         fastSinglePassTraversal(root, scanResult, displayHeight)
 
-        // في حال كانت نافذة الطلب المنبثقة (Dialog/BottomSheet/Overlay) داخل نافذة أخرى للتطبيق
+        // في حال كانت نافذة الطلب المنبثقة (Dialog/BottomSheet/Overlay) داخل نافذة أخرى للتطبيق أو في مصدر الحدث
         if (scanResult.acceptCandidates.isEmpty()) {
-            val windowRoots = cachedWindowRoots ?: findPackageWindowRoots(packageName)
+            val windowRoots = (cachedWindowRoots ?: findPackageWindowRoots(packageName)).toMutableList()
+            if (eventSource != null && windowRoots.none { it == eventSource }) {
+                val esPkg = eventSource.packageName?.toString() ?: ""
+                if (esPkg.equals(packageName, ignoreCase = true) || isTargetPackage(esPkg)) {
+                    windowRoots.add(eventSource)
+                }
+            }
             for (altWindowRoot in windowRoots) {
                 if (altWindowRoot == root) continue
                 val altScan = FastScanResult()
@@ -775,6 +806,45 @@ class DisplayClarityService : AccessibilityService() {
                 }
             }
         }
+
+        if (scanResult.acceptCandidates.isEmpty()) {
+            // إعادة مسح سريعة بعد استقرار حركة انبثاق البطاقة (Slide-in / Fade-in Animation) دون إهدار المعالج
+            if (!scanResult.hasActiveDeliveryLock && (now - lastPostAnimScheduleMs) > 160L) {
+                lastPostAnimScheduleMs = now
+                postAnimRescanJob?.cancel()
+                postAnimRescanJob = serviceScope.launch {
+                    delay(180L)
+                    if (!liveIsVipLicensed || !liveHelperActive || (!liveAutoAccept && !liveAutoReject && !liveTestMode)) return@launch
+                    if (isBatchGestureRunning || System.currentTimeMillis() < postAcceptCooldownUntilMs) return@launch
+                    try {
+                        val freshRoots = findPackageWindowRoots(packageName)
+                        val activeFresh = rootInActiveWindow?.takeIf { r ->
+                            val rPkg = r.packageName?.toString() ?: ""
+                            rPkg.equals(packageName, ignoreCase = true) || isTargetPackage(rPkg)
+                        }
+                        val freshRoot = activeFresh ?: freshRoots.firstOrNull() ?: return@launch
+                        val probe = FastScanResult()
+                        fastSinglePassTraversal(freshRoot, probe, getRealScreenSize().second.toInt())
+                        if (probe.acceptCandidates.isNotEmpty()) {
+                            inspectScreenForOrderOffer(freshRoot, packageName, freshRoots)
+                        } else {
+                            for (alt in freshRoots) {
+                                if (alt == freshRoot) continue
+                                val altProbe = FastScanResult()
+                                fastSinglePassTraversal(alt, altProbe, getRealScreenSize().second.toInt())
+                                if (altProbe.acceptCandidates.isNotEmpty()) {
+                                    inspectScreenForOrderOffer(alt, packageName, freshRoots)
+                                    break
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+            return
+        }
+
+        postAnimRescanJob?.cancel()
 
         if (scanResult.texts.isEmpty()) return
 
@@ -1326,7 +1396,7 @@ class DisplayClarityService : AccessibilityService() {
         collectButtons: Boolean = true,
         depth: Int = 0
     ) {
-        if (node == null || depth > 38) return
+        if (node == null || depth > 64) return
 
         val nodeClass = node.className?.toString()?.lowercase() ?: ""
         if (nodeClass.contains("mapview")) {
@@ -1350,21 +1420,22 @@ class DisplayClarityService : AccessibilityService() {
         // 1. فحص ورصد جميع أزرار القبول/الرفض أو أشرطة السحب الخاصة بالعرض الأول فقط
         if (collectButtons && node.isVisibleToUser) {
             val lowerStr = rawContent?.lowercase() ?: ""
-            val isForbiddenAcceptBtn = FORBIDDEN_ACCEPT_BUTTON_KEYWORDS.any { lowerStr.contains(it) || viewId.contains(it) }
-            if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) }) {
+            val matchStr = if (lowerStr.isNotEmpty()) normalizeForMatch(lowerStr) else ""
+            val isForbiddenAcceptBtn = FORBIDDEN_ACCEPT_BUTTON_KEYWORDS.any { lowerStr.contains(it) || matchStr.contains(it) || viewId.contains(it) }
+            if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
                 result.hasScreenTwoStageSignal = true
             }
 
             // رصد زر رفض العرض الصريح (ممنوع تماماً تطابقه مع إلغاء الطلب أو أزرار الشاشة الثانية)
             val isExplicitRejectBtn = !isForbiddenAcceptBtn && (
-                lowerStr == "رفض" ||
-                lowerStr == "تجاهل" ||
-                lowerStr == "reject" ||
-                lowerStr == "decline" ||
-                lowerStr == "dismiss" ||
-                lowerStr.contains("رفض الطلب") ||
-                lowerStr.contains("reject order") ||
-                lowerStr.contains("decline order") ||
+                matchStr == "رفض" ||
+                matchStr == "تجاهل" ||
+                matchStr == "reject" ||
+                matchStr == "decline" ||
+                matchStr == "dismiss" ||
+                matchStr.contains("رفض الطلب") ||
+                matchStr.contains("reject order") ||
+                matchStr.contains("decline order") ||
                 viewId.endsWith("reject") ||
                 viewId.endsWith("btn_reject") ||
                 viewId.endsWith("button_reject") ||
@@ -1388,12 +1459,15 @@ class DisplayClarityService : AccessibilityService() {
             }
 
             val isAcceptId = ACCEPT_VIEW_IDS.any { viewId.endsWith(it) || viewId.contains(it) }
-            val isAcceptKeyword = rawContent != null && ALL_ACCEPT_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }
+            val isAcceptKeyword = rawContent != null && ALL_ACCEPT_KEYWORDS.any { kw ->
+                rawContent.contains(kw, ignoreCase = true) || matchStr.contains(kw)
+            }
 
             if (!isForbiddenAcceptBtn && !isExplicitRejectBtn && (isAcceptId || isAcceptKeyword)) {
                 val isBlacklisted = lowerStr.contains("reject") ||
                         lowerStr.contains("رفض") ||
                         lowerStr.contains("إلغاء") ||
+                        matchStr.contains("الغاء") ||
                         lowerStr.contains("تجاهل") ||
                         lowerStr.contains("خروج") ||
                         lowerStr.contains("رجوع") ||
@@ -1418,20 +1492,20 @@ class DisplayClarityService : AccessibilityService() {
                         }
                         if (!isOverlappingExisting) {
                             val hasExplicitSliderSignal =
-                                (rawContent != null && ACCEPT_SLIDER_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }) ||
+                                (rawContent != null && ACCEPT_SLIDER_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }) ||
                                         viewId.contains("slide") ||
                                         viewId.contains("swipe") ||
                                         viewId.contains("drag") ||
                                         viewId.contains("seek")
                             val hasExplicitButtonSignal =
-                                rawContent != null && ACCEPT_DIRECT_BUTTON_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }
+                                rawContent != null && ACCEPT_DIRECT_BUTTON_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }
                             val isSliderNode = hasExplicitSliderSignal ||
                                     (!hasExplicitButtonSignal && !node.isClickable && nodeBounds.width() > nodeBounds.height() * 3.4f)
                             if (hasExplicitSliderSignal || hasExplicitButtonSignal || isAcceptId) {
                                 result.hasOfferAcceptKeyword = true
                             }
                             val hasStrictOfferPhrase =
-                                (rawContent != null && EXPLICIT_ORDER_ACCEPT_PHRASES.any { rawContent.contains(it, ignoreCase = true) }) ||
+                                (rawContent != null && EXPLICIT_ORDER_ACCEPT_PHRASES.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }) ||
                                         EXPLICIT_ACCEPT_VIEW_IDS.any { viewId.endsWith(it) || viewId.contains(it) }
                             if (hasStrictOfferPhrase) {
                                 result.hasExplicitOrderAcceptPhrase = true
@@ -1446,14 +1520,15 @@ class DisplayClarityService : AccessibilityService() {
         // 2. إضافة النص المؤهل وتجنب استدعاء IPC مكلف (getBoundsInScreen) إلا لعقد المسافات والروابط
         if (rawContent != null && rawContent.length in 2..1500) {
             val lowerStr = rawContent.lowercase()
-            if (lowerStr == "رفض" || lowerStr == "reject" || lowerStr.contains("رفض الطلب") || lowerStr.contains("decline") || lowerStr == "تجاهل") {
+            val matchStr = normalizeForMatch(lowerStr)
+            if (matchStr == "رفض" || matchStr == "reject" || matchStr.contains("رفض الطلب") || matchStr.contains("decline") || matchStr == "تجاهل") {
                 result.hasRejectOfferSignal = true
-            } else if (!result.hasOrdersOfferHeaderSignal && OFFER_SCREEN_HEADER_SIGNALS.any { lowerStr.contains(it) }) {
+            } else if (!result.hasOrdersOfferHeaderSignal && OFFER_SCREEN_HEADER_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
                 result.hasOrdersOfferHeaderSignal = true
-            } else if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) }) {
+            } else if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
                 result.hasScreenTwoStageSignal = true
             }
-            if (!result.hasActiveDeliveryLock && ACTIVE_DELIVERY_LOCK_SIGNALS.any { lowerStr.contains(it) }) {
+            if (!result.hasActiveDeliveryLock && ACTIVE_DELIVERY_LOCK_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
                 result.hasActiveDeliveryLock = true
                 result.hasScreenTwoStageSignal = true
             }
@@ -1465,7 +1540,9 @@ class DisplayClarityService : AccessibilityService() {
                 result.texts.add(normalizedContent)
 
                 val hasDistUnit = hasDigits && (
-                    lowerStr.contains("كم") || lowerStr.contains("km") || lowerStr.contains("كيلو") ||
+                    lowerStr.contains("كم") || lowerStr.contains("ك.م") ||
+                    lowerStr.contains("km") || lowerStr.contains("k.m") ||
+                    lowerStr.contains("كيلو") ||
                     lowerStr.contains("متر") || lowerStr.contains("meter") ||
                     shortMeterUnitRegex.containsMatchIn(normalizedContent)
                 )
@@ -1561,9 +1638,10 @@ class DisplayClarityService : AccessibilityService() {
         if (scan.positionedDistances.size < 2 || dX == sX) return
 
         val anchorY = scan.storeAnchorY ?: scan.driverAnchorY
+        val rowBandTolerancePx = dpPx(85f).toInt()
         val rowDistances = if (anchorY != null) {
             val nearby = scan.positionedDistances.filter { (_, y, _) ->
-                kotlin.math.abs(y - anchorY) <= 180
+                kotlin.math.abs(y - anchorY) <= rowBandTolerancePx
             }
             if (nearby.size >= 2) nearby else scan.positionedDistances
         } else {
@@ -1958,7 +2036,7 @@ class DisplayClarityService : AccessibilityService() {
             while (mm.find()) {
                 val raw = mm.group(1) ?: continue
                 raw.toDoubleOrNull()?.let { meters ->
-                    if (meters in 10.0..999.0) {
+                    if (meters in 0.0..50000.0) {
                         result.add(meters / 1000.0)
                     }
                 }
@@ -2048,6 +2126,8 @@ class DisplayClarityService : AccessibilityService() {
             getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
                 .unregisterOnSharedPreferenceChangeListener(it)
         }
+        cooldownRescanJob?.cancel()
+        postAnimRescanJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
