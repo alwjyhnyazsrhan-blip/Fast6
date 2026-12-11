@@ -12,7 +12,8 @@ import {
   Radio,
   RefreshCw,
   Target,
-  Zap
+  Zap,
+  Bell
 } from 'lucide-react';
 import { getNativeBridge, isRunningInAndroidApp } from '../utils/nativeBridge';
 import { LocateGoSettings, LocateGoStatus } from '../types';
@@ -45,6 +46,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     hasOverlayPermission?: boolean;
     isOverlayShowing?: boolean;
     isAccessibilityEnabled?: boolean;
+    isNotificationListenerEnabled?: boolean;
     currentLatitude?: number | null;
     currentLongitude?: number | null;
     isNativeApp?: boolean;
@@ -58,6 +60,9 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
         const res = JSON.parse(bridge.getAndroidStatusJson());
         if (typeof bridge.isAccessibilityEnabled === 'function') {
           res.isAccessibilityEnabled = bridge.isAccessibilityEnabled();
+        }
+        if (typeof bridge.isNotificationListenerEnabled === 'function') {
+          res.isNotificationListenerEnabled = bridge.isNotificationListenerEnabled();
         }
         setNativeStatus(res);
       } catch {
@@ -95,6 +100,15 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     const bridge = getNativeBridge();
     if (bridge) {
       bridge.requestBatteryOptimization();
+    } else {
+      alert('متاح فقط عند تشغيل التطبيق داخل بيئة أندرويد (Single App)');
+    }
+  };
+
+  const handleOpenNotificationListener = () => {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.openNotificationListenerSettings === 'function') {
+      bridge.openNotificationListenerSettings();
     } else {
       alert('متاح فقط عند تشغيل التطبيق داخل بيئة أندرويد (Single App)');
     }
@@ -143,7 +157,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
       </div>
 
       {/* Quick Action Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
         {/* Button 1: Accessibility Service */}
         <button
           onClick={handleOpenAccessibility}
@@ -167,15 +181,46 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
               {nativeStatus.isAccessibilityEnabled ? 'الخدمة مفعلة ✅' : 'يلزم التفعيل ⚡'}
             </span>
           </div>
-          <span className="text-sm font-semibold text-white mb-0.5">خدمة إمكانية الوصول (قراءة الشاشة)</span>
+          <span className="text-sm font-semibold text-white mb-0.5">خدمة إمكانية الوصول + 🛡️ قناع الإخفاء</span>
           <span className="text-[11px] text-slate-400 leading-relaxed">
             {nativeStatus.isAccessibilityEnabled
-              ? 'الخدمة نشطة وتعمل الآن، قادرة على قراءة الطلبات والسحب التلقائي.'
+              ? 'الخدمة نشطة وقناع إخفاء البصمة مفعّل لقراءة الطلبات والسحب.'
               : 'اضغط لفتح إعدادات الهاتف وتفعيل Locate Go للسماح بالسحب التلقائي.'}
           </span>
         </button>
 
-        {/* Button 2: Floating Overlay Pill */}
+        {/* Button 2: Smart Notification Listener */}
+        <button
+          onClick={handleOpenNotificationListener}
+          className={`flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border transition-all cursor-pointer group ${
+            nativeStatus.isNotificationListenerEnabled
+              ? 'border-cyan-500/40 hover:bg-slate-800/60'
+              : 'border-cyan-500/30 hover:border-cyan-400 bg-cyan-950/15 hover:bg-cyan-950/30'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full mb-2">
+            <div className={`p-2 rounded-lg transition-transform group-hover:scale-105 ${
+              nativeStatus.isNotificationListenerEnabled ? 'bg-cyan-500/10 text-cyan-400' : 'bg-amber-500/10 text-amber-400'
+            }`}>
+              <Bell className="w-4 h-4" />
+            </div>
+            <span className={`text-[11px] px-2 py-0.5 rounded-md border ${
+              nativeStatus.isNotificationListenerEnabled
+                ? 'text-cyan-300 bg-cyan-950/60 border-cyan-500/30'
+                : 'text-amber-300 bg-amber-950/60 border-amber-500/40'
+            }`}>
+              {nativeStatus.isNotificationListenerEnabled ? 'مفعّل ✅' : 'يلزم الإذن ⚡'}
+            </span>
+          </div>
+          <span className="text-sm font-semibold text-white mb-0.5">مستمع الإشعارات الذكي (بدون روت)</span>
+          <span className="text-[11px] text-slate-400 leading-relaxed">
+            {nativeStatus.isNotificationListenerEnabled
+              ? 'يلتقط إشعارات الطلبات فور وصولها لتسريع الفحص مع بقاء شروط المسافة.'
+              : 'اضغط لمنح إذن قراءة الإشعارات لتسريع التقاط الطلبات بدون Shizuku.'}
+          </span>
+        </button>
+
+        {/* Button 3: Floating Overlay Pill */}
         <button
           onClick={handleToggleOverlay}
           className="flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 hover:bg-slate-800/60 transition-all cursor-pointer group"
@@ -198,7 +243,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </span>
         </button>
 
-        {/* Button 3: Battery Optimization */}
+        {/* Button 4: Battery Optimization */}
         <button
           onClick={handleBatteryOptimization}
           className="flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-amber-500/40 hover:bg-slate-800/60 transition-all cursor-pointer group"

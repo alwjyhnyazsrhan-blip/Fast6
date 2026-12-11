@@ -27,6 +27,7 @@ export default function App() {
   const [deviceId, setDeviceIdState] = useState<string>(getActiveDeviceId());
   const [currentLang, setCurrentLang] = useState<Language>('ar');
   const [isAccessibilityEnabled, setIsAccessibilityEnabled] = useState<boolean>(false);
+  const [isNotificationListenerEnabled, setIsNotificationListenerEnabled] = useState<boolean>(false);
   const [activePlanName, setActivePlanName] = useState<string>(() => {
     try {
       return localStorage.getItem('vip_plan_name') || 'تجربة يوم';
@@ -129,6 +130,7 @@ export default function App() {
           swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : 25,
           tapIntervalMs: parsed.tapIntervalMs ?? 10,
           enableCustomInterval: parsed.enableCustomInterval ?? false,
+          notificationAssistEnabled: parsed.notificationAssistEnabled ?? true,
         };
       }
     } catch {}
@@ -144,6 +146,7 @@ export default function App() {
       swipeSpeedMs: 25,
       tapIntervalMs: 10,
       enableCustomInterval: false,
+      notificationAssistEnabled: true,
     };
   });
 
@@ -586,6 +589,7 @@ export default function App() {
                 tapIntervalMs: parsed.tapIntervalMs ?? prev.tapIntervalMs ?? 10,
                 enableCustomInterval: parsed.enableCustomInterval ?? prev.enableCustomInterval ?? false,
                 orderCardLanguage: parsed.orderCardLanguage ?? prev.orderCardLanguage ?? 'ar',
+                notificationAssistEnabled: parsed.notificationAssistEnabled ?? prev.notificationAssistEnabled ?? true,
               };
               settingsRef.current = merged;
               try {
@@ -631,6 +635,9 @@ export default function App() {
           if (typeof parsedStatus.isAccessibilityEnabled === 'boolean') {
             setIsAccessibilityEnabled(parsedStatus.isAccessibilityEnabled);
           }
+          if (typeof parsedStatus.isNotificationListenerEnabled === 'boolean') {
+            setIsNotificationListenerEnabled(parsedStatus.isNotificationListenerEnabled);
+          }
           setStatus((prev) => ({
             ...prev,
             isRunning: parsedStatus.isTrackingRunning ?? prev.isRunning,
@@ -646,6 +653,9 @@ export default function App() {
         if (typeof bridge.isAccessibilityEnabled === 'function') {
           setIsAccessibilityEnabled(bridge.isAccessibilityEnabled());
         }
+        if (typeof bridge.isNotificationListenerEnabled === 'function') {
+          setIsNotificationListenerEnabled(bridge.isNotificationListenerEnabled());
+        }
       } catch {
         // Fallback
       }
@@ -658,6 +668,9 @@ export default function App() {
       }
       if (typeof nativeState.isAccessibilityEnabled === 'boolean') {
         setIsAccessibilityEnabled(nativeState.isAccessibilityEnabled);
+      }
+      if (typeof nativeState.isNotificationListenerEnabled === 'boolean') {
+        setIsNotificationListenerEnabled(nativeState.isNotificationListenerEnabled);
       }
       setStatus((prev) => ({
         ...prev,
@@ -677,6 +690,7 @@ export default function App() {
           typeof nativeState.autoReject === 'boolean' ||
           typeof nativeState.testMode === 'boolean' ||
           typeof nativeState.distanceRuleEnabled === 'boolean' ||
+          typeof nativeState.notificationAssistEnabled === 'boolean' ||
           typeof nativeState.maxPickupDistanceKm === 'number' ||
           typeof nativeState.maxDistanceKm === 'number')
       ) {
@@ -687,6 +701,7 @@ export default function App() {
             autoReject: nativeState.autoReject ?? prev.autoReject,
             testMode: nativeState.testMode ?? prev.testMode,
             distanceRuleEnabled: nativeState.distanceRuleEnabled ?? prev.distanceRuleEnabled,
+            notificationAssistEnabled: nativeState.notificationAssistEnabled ?? prev.notificationAssistEnabled,
             maxPickupDistanceKm: nativeState.maxPickupDistanceKm ?? prev.maxPickupDistanceKm,
             maxDistanceKm: nativeState.maxDistanceKm ?? prev.maxDistanceKm,
           };
@@ -751,6 +766,13 @@ export default function App() {
     const bridge = getNativeBridge();
     if (bridge) {
       bridge.openAccessibilitySettings();
+    }
+  }, []);
+
+  const handleOpenNotificationListenerSettings = useCallback(() => {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.openNotificationListenerSettings === 'function') {
+      bridge.openNotificationListenerSettings();
     }
   }, []);
 
@@ -1313,6 +1335,8 @@ export default function App() {
           planName={activePlanName}
           isAccessibilityEnabled={isAccessibilityEnabled}
           onOpenAccessibility={handleOpenAccessibilitySettings}
+          isNotificationListenerEnabled={isNotificationListenerEnabled}
+          onOpenNotificationListener={handleOpenNotificationListenerSettings}
         />
 
         {/* Collapsible toggle for Advanced Tools & Live Orders Radar */}

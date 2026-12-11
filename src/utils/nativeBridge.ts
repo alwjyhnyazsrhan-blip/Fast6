@@ -10,6 +10,8 @@ export interface LocateGoNativeInterface {
   getAndroidStatusJson(): string;
   openAccessibilitySettings(): void;
   isAccessibilityEnabled?(): boolean;
+  openNotificationListenerSettings?(): void;
+  isNotificationListenerEnabled?(): boolean;
   toggleFloatingOverlay(): void;
   requestBatteryOptimization(): void;
   showToast(message: string): void;
@@ -33,12 +35,14 @@ declare global {
       isTrackingRunning: boolean;
       isOverlayShowing: boolean;
       isAccessibilityEnabled?: boolean;
+      isNotificationListenerEnabled?: boolean;
       lat: number;
       lng: number;
       autoAccept?: boolean;
       autoReject?: boolean;
       testMode?: boolean;
       distanceRuleEnabled?: boolean;
+      notificationAssistEnabled?: boolean;
       maxPickupDistanceKm?: number;
       maxDistanceKm?: number;
     }) => void;

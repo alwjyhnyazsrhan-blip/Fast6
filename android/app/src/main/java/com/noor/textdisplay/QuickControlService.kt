@@ -40,7 +40,9 @@ class QuickControlService : Service() {
     private var autoAcceptSwitch: Switch? = null
     private var autoRejectSwitch: Switch? = null
     private var testModeSwitch: Switch? = null
+    private var notifAssistSwitch: Switch? = null
     private var distanceRuleSwitch: Switch? = null
+    private var notifPermissionBtn: Button? = null
     private var pickupInput: EditText? = null
     private var deliveryInput: EditText? = null
 
@@ -334,10 +336,42 @@ class QuickControlService : Service() {
         }
         testModeSwitch = testSw
 
+        val (notifRow, notifSw) = makeSwitchRow("التقاط الإشعارات الذكي", "رصد فوري فور وصول إشعار الطلب") { checked ->
+            prefs.edit().putBoolean("notification_assist_enabled", checked).apply()
+            DisplayClarityService.syncFromPreferences(this)
+            notifyStateChanged()
+        }
+        notifAssistSwitch = notifSw
+
         autoCard.addView(acceptRow)
         autoCard.addView(rejectRow)
         autoCard.addView(testRow)
+        autoCard.addView(notifRow)
         panel.addView(autoCard)
+
+        val nPermBtn = Button(this).apply {
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(34)
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener {
+                try {
+                    val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                    Toast.makeText(this@QuickControlService, "يرجى تفعيل السماح للإشعارات لـ (تحسين وضوح النص)", Toast.LENGTH_LONG).show()
+                    toggleExpanded(false)
+                } catch (_: Exception) {
+                    Toast.makeText(this@QuickControlService, "افتح إعدادات الهاتف > وصول الإشعارات", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        notifPermissionBtn = nPermBtn
+        panel.addView(nPermBtn)
 
         // Distance Rule Card
         val distCard = LinearLayout(this).apply {
@@ -486,6 +520,7 @@ class QuickControlService : Service() {
                     .putBoolean("auto_reject", false)
                     .putBoolean("test_mode", false)
                     .putBoolean("distance_rule_enabled", true)
+                    .putBoolean("notification_assist_enabled", true)
                     .putFloat("max_pickup_distance_km", 1.5f)
                     .putFloat("max_distance_km", 3.0f)
                     .commit()
@@ -550,6 +585,8 @@ class QuickControlService : Service() {
         val autoAccept = prefs.getBoolean("auto_accept", true)
         val autoReject = prefs.getBoolean("auto_reject", false)
         val testMode = prefs.getBoolean("test_mode", false)
+        val notifAssist = prefs.getBoolean("notification_assist_enabled", true)
+        val notifGranted = OrderNotificationListenerService.isPermissionGranted(this)
         val distanceEnabled = prefs.getBoolean("distance_rule_enabled", true)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
         val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
@@ -565,9 +602,24 @@ class QuickControlService : Service() {
                 setTextColor(Color.parseColor(if (helperActive) "#FFFFFF" else "#020617"))
             }
 
+            notifPermissionBtn?.apply {
+                text = if (notifGranted) {
+                    "🔔 مستمع الإشعارات + 🛡️ قناع الإخفاء: مفعل ✅"
+                } else {
+                    "🔔 تفعيل صلاحية الإشعارات الذكية ⚡"
+                }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (notifGranted) "#064E3B" else "#451A03"))
+                    cornerRadius = dp(9).toFloat()
+                    setStroke(dp(1), Color.parseColor(if (notifGranted) "#10B981" else "#F59E0B"))
+                }
+                setTextColor(Color.parseColor(if (notifGranted) "#A7F3D0" else "#FDE68A"))
+            }
+
             autoAcceptSwitch?.isChecked = autoAccept
             autoRejectSwitch?.isChecked = autoReject
             testModeSwitch?.isChecked = testMode
+            notifAssistSwitch?.isChecked = notifAssist
             distanceRuleSwitch?.isChecked = distanceEnabled
             if (updateInputs) {
                 val pickupStr = String.format(java.util.Locale.US, "%.1f", pickupKm)

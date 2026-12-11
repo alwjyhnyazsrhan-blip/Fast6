@@ -50,6 +50,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
   const isAutoAcceptActive = draft.autoAccept;
   const isAutoRejectActive = draft.autoReject ?? false;
   const isTestModeActive = draft.testMode ?? false;
+  const isNotificationAssistActive = draft.notificationAssistEnabled ?? true;
   const isDistanceRuleEnabled = draft.distanceRuleEnabled ?? true;
   const currentPickupKm = draft.maxPickupDistanceKm ?? 1.5;
   const currentDeliveryKm = draft.maxDistanceKm ?? 3.0;
@@ -76,6 +77,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       autoAccept: true,
       autoReject: false,
       testMode: false,
+      notificationAssistEnabled: true,
       distanceRuleEnabled: true,
       maxPickupDistanceKm: 1.5,
       maxDistanceKm: 3.0,
@@ -91,6 +93,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       autoAccept: current.autoAccept,
       autoReject: current.autoReject ?? false,
       testMode: current.testMode ?? false,
+      notificationAssistEnabled: current.notificationAssistEnabled ?? true,
       distanceRuleEnabled: current.distanceRuleEnabled ?? true,
       orderCardLanguage: current.orderCardLanguage ?? lang,
       swipeSpeedMs: 25,
@@ -283,6 +286,37 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
               <span
                 className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
                   isTestModeActive ? 'translate-x-0' : '-translate-x-6'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* 1D: التقاط الإشعارات الذكي */}
+          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-indigo-500/15">
+            <div className="text-right">
+              <h3 className="text-sm font-bold text-cyan-200">
+                {lang === 'ar' ? 'التقاط الإشعارات الذكي 🔔' : 'Smart Notification Assist 🔔'}
+              </h3>
+              <p className="text-[11px] text-slate-300/80">
+                {lang === 'ar'
+                  ? 'رصد فوري للعرض عند وصول إشعار الطلب مع بقاء شروط المسافة كما هي'
+                  : 'Instant offer trigger on delivery notification while keeping distance rules'}
+              </p>
+            </div>
+            <button
+              onClick={() => commitDraftPatch({ notificationAssistEnabled: !(draftRef.current.notificationAssistEnabled ?? true) })}
+              type="button"
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
+                isNotificationAssistActive
+                  ? 'bg-cyan-500 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
+                  : 'bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={isNotificationAssistActive}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
+                  isNotificationAssistActive ? 'translate-x-0' : '-translate-x-6'
                 }`}
               />
             </button>

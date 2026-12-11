@@ -99,6 +99,8 @@ class DisplayClarityService : AccessibilityService() {
         @Volatile var liveTapIntervalMs: Long = 10L
         @Volatile var liveEnableCustomInterval: Boolean = false
         @Volatile var liveOrderCardLanguage: String = "ar"
+        @Volatile var liveNotificationAssistEnabled: Boolean = true
+        @Volatile private var activeInstance: DisplayClarityService? = null
 
         fun syncFromPreferences(context: Context) {
             try {
@@ -118,7 +120,16 @@ class DisplayClarityService : AccessibilityService() {
                 liveTapIntervalMs = prefs.getInt("tap_interval_ms", 10).toLong()
                 liveEnableCustomInterval = prefs.getBoolean("enable_custom_interval", false)
                 liveOrderCardLanguage = prefs.getString("order_card_language", "ar") ?: "ar"
+                liveNotificationAssistEnabled = prefs.getBoolean("notification_assist_enabled", true)
             } catch (_: Exception) {}
+        }
+
+        fun onOrderNotificationReceived(context: Context, sourcePackage: String) {
+            syncFromPreferences(context)
+            if (!liveIsVipLicensed || !liveHelperActive || !liveNotificationAssistEnabled) return
+            if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
+            if (!isTargetPackage(sourcePackage)) return
+            activeInstance?.triggerBurstScanFromNotification(sourcePackage)
         }
     }
 
@@ -263,6 +274,7 @@ class DisplayClarityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         renderClient = RenderApiClient(this)
         refreshCachedDisplayMetrics()
 
@@ -315,9 +327,33 @@ class DisplayClarityService : AccessibilityService() {
                 "tap_interval_ms" -> liveTapIntervalMs = sp.getInt("tap_interval_ms", 10).toLong()
                 "enable_custom_interval" -> liveEnableCustomInterval = sp.getBoolean("enable_custom_interval", false)
                 "order_card_language" -> liveOrderCardLanguage = sp.getString("order_card_language", "ar") ?: "ar"
+                "notification_assist_enabled" -> liveNotificationAssistEnabled = sp.getBoolean("notification_assist_enabled", true)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
+    }
+
+    private fun triggerBurstScanFromNotification(targetPkg: String) {
+        if (!liveIsVipLicensed || !liveHelperActive || !liveNotificationAssistEnabled) return
+        if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
+        lastIdleContentScanMs = 0L
+        currentForegroundPackage = targetPkg
+        val delays = longArrayOf(0L, 140L, 320L)
+        for (waitMs in delays) {
+            mainHandler.postDelayed({
+                if (!liveIsVipLicensed || !liveHelperActive || !liveNotificationAssistEnabled) return@postDelayed
+                if (isBatchGestureRunning || System.currentTimeMillis() < postAcceptCooldownUntilMs) return@postDelayed
+                try {
+                    val roots = findPackageWindowRoots(targetPkg)
+                    val activeRoot = rootInActiveWindow?.takeIf { r ->
+                        val rPkg = r.packageName?.toString() ?: ""
+                        rPkg.equals(targetPkg, ignoreCase = true) || isTargetPackage(rPkg)
+                    }
+                    val root = activeRoot ?: roots.firstOrNull() ?: return@postDelayed
+                    inspectScreenForOrderOffer(root, targetPkg, roots)
+                } catch (_: Exception) {}
+            }, waitMs)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -2224,6 +2260,9 @@ class DisplayClarityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         sharedPrefsListener?.let {
             getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
                 .unregisterOnSharedPreferenceChangeListener(it)

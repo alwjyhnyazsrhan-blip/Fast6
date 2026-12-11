@@ -22,6 +22,8 @@ interface LocateHelperDashboardProps {
   planName?: string;
   isAccessibilityEnabled?: boolean;
   onOpenAccessibility?: () => void;
+  isNotificationListenerEnabled?: boolean;
+  onOpenNotificationListener?: () => void;
 }
 
 function getExpiryTimestamp(expiryIso?: string, expiryDate?: string, remainingHours?: number | null): number {
@@ -64,6 +66,8 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
   planName,
   isAccessibilityEnabled = true,
   onOpenAccessibility,
+  isNotificationListenerEnabled = true,
+  onOpenNotificationListener,
 }) => {
   const t = translations[lang];
   const [showToast, setShowToast] = useState<{ message: string; isWarning?: boolean } | null>(null);
@@ -268,6 +272,23 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
           </button>
         )}
 
+        {/* NOTIFICATION LISTENER PROMPT PILL */}
+        {isNativeAndroid && !isNotificationListenerEnabled && onOpenNotificationListener && (
+          <button
+            onClick={onOpenNotificationListener}
+            type="button"
+            className="w-full mb-3.5 py-2.5 px-3.5 rounded-2xl bg-cyan-950/70 hover:bg-cyan-900/80 border border-cyan-500/50 text-cyan-200 text-xs font-bold flex items-center justify-between transition-all cursor-pointer shadow-lg shadow-cyan-950/30 active:scale-98"
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping" />
+              <span>{lang === 'ar' ? '🔔 مستمع الإشعارات الذكي غير مفعل' : '🔔 Notification Listener disabled'}</span>
+            </div>
+            <span className="text-[11px] font-black px-2 py-0.5 rounded-lg bg-cyan-400 text-slate-950">
+              {lang === 'ar' ? 'تفعيل ⚡' : 'Enable ⚡'}
+            </span>
+          </button>
+        )}
+
         {/* ACTIVE AUTOMATION SUMMARY BAR (بدون تغيير التصميم) */}
         {settings && (
           <div className="w-full mb-4 p-3 rounded-2xl bg-[#151e36]/80 border border-slate-700/60 text-xs space-y-2">
@@ -291,13 +312,25 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
                   🧪 وضع الاختبار (بدون نقر)
                 </span>
               )}
+              <span className="px-2 py-0.5 rounded-lg font-bold text-[10px] bg-emerald-950/60 text-emerald-300 border border-emerald-500/30">
+                🛡️ قناع الإخفاء: نشط
+              </span>
+              <span className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
+                isNotificationListenerEnabled && (settings.notificationAssistEnabled ?? true)
+                  ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/40'
+                  : 'bg-slate-800/80 text-slate-400 border-slate-700'
+              }`}>
+                {isNotificationListenerEnabled && (settings.notificationAssistEnabled ?? true)
+                  ? '🔔 التقاط الإشعارات: نشط'
+                  : '🔔 الإشعارات: بانتظار التفعيل'}
+              </span>
               <span className="px-2 py-0.5 rounded-lg font-bold text-[10px] bg-cyan-950/70 text-cyan-300 border border-cyan-500/30 font-mono">
                 {settings.distanceRuleEnabled === false
                   ? 'قاعدة المسافة: غير مفعلة'
                   : `مطعم ≤ ${(settings.maxPickupDistanceKm ?? 1.5).toFixed(1)} كم • عميل ≤ ${settings.maxDistanceKm.toFixed(1)} كم`}
               </span>
             </div>
-            <div className="flex items-center justify-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={onOpenAssistantModal}
@@ -312,6 +345,15 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
                   className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-emerald-300 text-[11px] font-bold cursor-pointer"
                 >
                   🫧 {status.isOverlayActive ? 'إخفاء النافذة العائمة' : 'إظهار النافذة العائمة'}
+                </button>
+              )}
+              {isNativeAndroid && onOpenNotificationListener && (
+                <button
+                  type="button"
+                  onClick={onOpenNotificationListener}
+                  className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-200 text-[11px] font-bold cursor-pointer"
+                >
+                  🔔 صلاحية الإشعارات
                 </button>
               )}
               {onOpenOrdersLog && (

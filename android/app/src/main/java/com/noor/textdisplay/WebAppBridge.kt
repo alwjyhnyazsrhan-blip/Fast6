@@ -36,6 +36,7 @@ class WebAppBridge(private val activity: MainActivity) {
             put("tapIntervalMs", prefs.getInt("tap_interval_ms", 10))
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
+            put("notificationAssistEnabled", prefs.getBoolean("notification_assist_enabled", true))
             put("renderUrl", prefs.getString("render_url", S.pRenderDefault))
         }
         return json.toString()
@@ -87,6 +88,9 @@ class WebAppBridge(private val activity: MainActivity) {
             }
             if (json.has("orderCardLanguage") && !json.isNull("orderCardLanguage")) {
                 editor.putString("order_card_language", json.getString("orderCardLanguage"))
+            }
+            if (json.has("notificationAssistEnabled") && !json.isNull("notificationAssistEnabled")) {
+                editor.putBoolean("notification_assist_enabled", json.getBoolean("notificationAssistEnabled"))
             }
             if (json.has("renderUrl") && !json.isNull("renderUrl")) {
                 val cleanUrl = json.getString("renderUrl").trim()
@@ -206,6 +210,11 @@ class WebAppBridge(private val activity: MainActivity) {
         return activity.isAccessibilityServiceEnabled()
     }
 
+    @JavascriptInterface
+    fun isNotificationListenerEnabled(): Boolean {
+        return activity.isNotificationListenerEnabled()
+    }
+
     /**
      * حالة الخدمات والصلاحيات بالأندرويد
      */
@@ -217,6 +226,7 @@ class WebAppBridge(private val activity: MainActivity) {
         val isTrackingRunning = isLicensed && (DisplaySyncService.isServiceRunning || helperActive)
         val isOverlayShowing = QuickControlService.isOverlayShowing && isLicensed
         val isAccessibility = activity.isAccessibilityServiceEnabled()
+        val isNotificationListener = activity.isNotificationListenerEnabled()
         val lat = DisplaySyncService.currentLatitude
         val lng = DisplaySyncService.currentLongitude
 
@@ -226,6 +236,7 @@ class WebAppBridge(private val activity: MainActivity) {
             put("hasOverlayPermission", hasOverlay)
             put("isOverlayShowing", isOverlayShowing)
             put("isAccessibilityEnabled", isAccessibility)
+            put("isNotificationListenerEnabled", isNotificationListener)
             put("currentLatitude", lat ?: JSONObject.NULL)
             put("currentLongitude", lng ?: JSONObject.NULL)
             put("isNativeApp", true)
@@ -254,6 +265,31 @@ class WebAppBridge(private val activity: MainActivity) {
                     activity.startActivity(fallback)
                 } catch (_: Exception) {
                     Toast.makeText(activity, "تعذر فتح إعدادات إمكانية الوصول: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * فتح إعدادات الوصول للإشعارات في الهاتف لتفعيل مستمع الإشعارات الذكي
+     */
+    @JavascriptInterface
+    fun openNotificationListenerSettings() {
+        activity.runOnUiThread {
+            try {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(intent)
+                Toast.makeText(activity, "يرجى تفعيل السماح للإشعارات لـ (تحسين وضوح النص / عارض النصوص)", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    activity.startActivity(fallback)
+                } catch (_: Exception) {
+                    Toast.makeText(activity, "تعذر فتح إعدادات الإشعارات: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }

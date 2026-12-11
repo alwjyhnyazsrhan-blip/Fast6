@@ -52,6 +52,7 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
 -keep public class * extends android.accessibilityservice.AccessibilityService
+-keep public class * extends android.service.notification.NotificationListenerService
 -keep public class * extends android.preference.Preference
 
 -keepclassmembers class * extends android.app.Activity {

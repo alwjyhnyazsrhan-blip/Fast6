@@ -421,6 +421,7 @@ class MainActivity : AppCompatActivity() {
             val isRunning = isLicensed && (DisplaySyncService.isServiceRunning || helperActive)
             val isOverlay = QuickControlService.isOverlayShowing && isLicensed
             val isAccessibility = isAccessibilityServiceEnabled()
+            val isNotificationListener = isNotificationListenerEnabled()
             val lat = DisplaySyncService.currentLatitude ?: 0.0
             val lng = DisplaySyncService.currentLongitude ?: 0.0
             val justSavedFromWeb = (android.os.SystemClock.elapsedRealtime() - WebAppBridge.lastWebSettingsSaveElapsedMs) < 2000L
@@ -432,6 +433,7 @@ class MainActivity : AppCompatActivity() {
                 val autoReject = prefs.getBoolean("auto_reject", false)
                 val testMode = prefs.getBoolean("test_mode", false)
                 val distanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
+                val notificationAssistEnabled = prefs.getBoolean("notification_assist_enabled", true)
                 val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
                 val deliveryKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
                 """
@@ -439,6 +441,7 @@ class MainActivity : AppCompatActivity() {
                         autoReject: $autoReject,
                         testMode: $testMode,
                         distanceRuleEnabled: $distanceRuleEnabled,
+                        notificationAssistEnabled: $notificationAssistEnabled,
                         maxPickupDistanceKm: $pickupKm,
                         maxDistanceKm: $deliveryKm
                 """.trimIndent()
@@ -453,6 +456,7 @@ class MainActivity : AppCompatActivity() {
                         isTrackingRunning: $isRunning,
                         isOverlayShowing: $isOverlay,
                         isAccessibilityEnabled: $isAccessibility,
+                        isNotificationListenerEnabled: $isNotificationListener,
                         lat: $lat,
                         lng: $lng
                         $settingsFields
@@ -461,6 +465,10 @@ class MainActivity : AppCompatActivity() {
             """.trimIndent()
             webView.evaluateJavascript(jsCode, null)
         }
+    }
+
+    fun isNotificationListenerEnabled(): Boolean {
+        return OrderNotificationListenerService.isPermissionGranted(this)
     }
 
     /**

@@ -49,6 +49,7 @@ export interface LocateGoSettings {
   tapIntervalMs?: number;
   enableCustomInterval?: boolean;
   orderCardLanguage?: 'ar' | 'en';
+  notificationAssistEnabled?: boolean;
 }
 
 export interface DriverLocation {
