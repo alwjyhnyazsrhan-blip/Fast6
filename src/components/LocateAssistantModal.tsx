@@ -13,6 +13,7 @@ interface LocateAssistantModalProps {
   lang?: Language;
   onLanguageChange?: (lang: Language) => void;
   onLogout?: () => void;
+  onOpenNonRootStealth?: (tab?: 'methods' | 'stealth') => void;
 }
 
 export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
@@ -25,6 +26,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
   lang = 'ar',
   onLanguageChange,
   onLogout,
+  onOpenNonRootStealth,
 }) => {
   const t = translations[lang];
   const [saveToast, setSaveToast] = useState<boolean>(false);
@@ -51,6 +53,8 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
   const isAutoRejectActive = draft.autoReject ?? false;
   const isTestModeActive = draft.testMode ?? false;
   const isNotificationAssistActive = draft.notificationAssistEnabled ?? true;
+  const isAccessibilityMaskActive = draft.accessibilityMaskEnabled ?? true;
+  const isShizukuActive = draft.shizukuEnabled ?? false;
   const isDistanceRuleEnabled = draft.distanceRuleEnabled ?? true;
   const currentPickupKm = draft.maxPickupDistanceKm ?? 1.5;
   const currentDeliveryKm = draft.maxDistanceKm ?? 3.0;
@@ -78,6 +82,9 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       autoReject: false,
       testMode: false,
       notificationAssistEnabled: true,
+      accessibilityMaskEnabled: true,
+      shizukuEnabled: false,
+      rootModeEnabled: false,
       distanceRuleEnabled: true,
       maxPickupDistanceKm: 1.5,
       maxDistanceKm: 3.0,
@@ -94,6 +101,9 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       autoReject: current.autoReject ?? false,
       testMode: current.testMode ?? false,
       notificationAssistEnabled: current.notificationAssistEnabled ?? true,
+      accessibilityMaskEnabled: current.accessibilityMaskEnabled ?? true,
+      shizukuEnabled: current.shizukuEnabled ?? false,
+      rootModeEnabled: current.rootModeEnabled ?? false,
       distanceRuleEnabled: current.distanceRuleEnabled ?? true,
       orderCardLanguage: current.orderCardLanguage ?? lang,
       swipeSpeedMs: 25,
@@ -321,6 +331,78 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
               />
             </button>
           </div>
+
+          {/* 1E: قناع إخفاء خدمات الوصول */}
+          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-indigo-500/15">
+            <div className="text-right">
+              <h3 className="text-sm font-bold text-emerald-200">
+                {lang === 'ar' ? 'قناع إخفاء الأتمتة 🛡️' : 'Accessibility Mask 🛡️'}
+              </h3>
+              <p className="text-[11px] text-slate-300/80">
+                {lang === 'ar'
+                  ? 'يمنع تطبيقات التوصيل من اكتشاف أداة السحب ويخفي بصمة Accessibility'
+                  : 'Hides Accessibility automation footprint from delivery apps'}
+              </p>
+            </div>
+            <button
+              onClick={() => commitDraftPatch({ accessibilityMaskEnabled: !(draftRef.current.accessibilityMaskEnabled ?? true) })}
+              type="button"
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
+                isAccessibilityMaskActive
+                  ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                  : 'bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={isAccessibilityMaskActive}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
+                  isAccessibilityMaskActive ? 'translate-x-0' : '-translate-x-6'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* 1F: محرك Shizuku بدون روت */}
+          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-indigo-500/15">
+            <div className="text-right">
+              <h3 className="text-sm font-bold text-cyan-200">
+                {lang === 'ar' ? 'محرك Shizuku (ADB بدون روت) ⚡' : 'Shizuku Non-Root ADB ⚡'}
+              </h3>
+              <p className="text-[11px] text-slate-300/80">
+                {lang === 'ar'
+                  ? 'سحب ونقر على مستوى النظام لتجاوز التطبيقات التي تحظر السحب العادي'
+                  : 'System-level touch injection via wireless ADB without root'}
+              </p>
+            </div>
+            <button
+              onClick={() => commitDraftPatch({ shizukuEnabled: !(draftRef.current.shizukuEnabled ?? false) })}
+              type="button"
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-300 ease-in-out focus:outline-none ${
+                isShizukuActive
+                  ? 'bg-cyan-500 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
+                  : 'bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={isShizukuActive}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-300 ease-in-out ${
+                  isShizukuActive ? 'translate-x-0' : '-translate-x-6'
+                }`}
+              />
+            </button>
+          </div>
+
+          {onOpenNonRootStealth && (
+            <button
+              type="button"
+              onClick={() => onOpenNonRootStealth('methods')}
+              className="w-full mt-1 py-2 px-3 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-500/40 text-cyan-200 text-xs font-bold cursor-pointer"
+            >
+              {lang === 'ar' ? '🛡️ فتح إدارة Shizuku والروت وقناع الإخفاء' : '🛡️ Manage Shizuku, Root & Stealth Mask'}
+            </button>
+          )}
         </div>
 
         {/* SECTION 1.5: تفعيل قاعدة المسافة */}

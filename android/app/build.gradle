@@ -56,6 +56,7 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
@@ -92,4 +93,8 @@ dependencies {
 
     // JSON Processing
     implementation("com.google.code.gson:gson:2.10.1")
+
+    // Shizuku Non-Root ADB Shell Engine
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

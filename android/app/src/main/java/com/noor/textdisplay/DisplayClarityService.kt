@@ -100,6 +100,9 @@ class DisplayClarityService : AccessibilityService() {
         @Volatile var liveEnableCustomInterval: Boolean = false
         @Volatile var liveOrderCardLanguage: String = "ar"
         @Volatile var liveNotificationAssistEnabled: Boolean = true
+        @Volatile var liveAccessibilityMaskEnabled: Boolean = true
+        @Volatile var liveShizukuEnabled: Boolean = false
+        @Volatile var liveRootModeEnabled: Boolean = false
         @Volatile private var activeInstance: DisplayClarityService? = null
 
         fun syncFromPreferences(context: Context) {
@@ -121,6 +124,9 @@ class DisplayClarityService : AccessibilityService() {
                 liveEnableCustomInterval = prefs.getBoolean("enable_custom_interval", false)
                 liveOrderCardLanguage = prefs.getString("order_card_language", "ar") ?: "ar"
                 liveNotificationAssistEnabled = prefs.getBoolean("notification_assist_enabled", true)
+                liveAccessibilityMaskEnabled = prefs.getBoolean("accessibility_mask_enabled", true)
+                liveShizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
+                liveRootModeEnabled = prefs.getBoolean("root_mode_enabled", false)
             } catch (_: Exception) {}
         }
 
@@ -276,26 +282,29 @@ class DisplayClarityService : AccessibilityService() {
         super.onServiceConnected()
         activeInstance = this
         renderClient = RenderApiClient(this)
+        ShellInputController.init(this)
         refreshCachedDisplayMetrics()
-
-        try {
-            val info = serviceInfo
-            if (info != null) {
-                info.notificationTimeout = 1L
-                info.eventTypes = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                        AccessibilityEvent.TYPE_WINDOWS_CHANGED or
-                        AccessibilityEvent.TYPE_VIEW_SCROLLED
-                info.feedbackType = AccessibilityServiceInfo.FEEDBACK_VISUAL
-                info.flags = info.flags or
-                        AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                        AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                        AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
-                serviceInfo = info
-            }
-        } catch (_: Exception) {}
-
         initLiveSettingsCache()
+        applyStealthServiceProfile()
+    }
+
+    private fun applyStealthServiceProfile() {
+        try {
+            val info = serviceInfo ?: return
+            info.notificationTimeout = if (liveAccessibilityMaskEnabled) 4L else 1L
+            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_SCROLLED
+            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_VISUAL
+            var flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            if (!liveAccessibilityMaskEnabled || !liveShizukuEnabled) {
+                flags = flags or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            }
+            info.flags = flags
+            serviceInfo = info
+        } catch (_: Exception) {}
     }
 
     private fun initLiveSettingsCache() {
@@ -328,6 +337,18 @@ class DisplayClarityService : AccessibilityService() {
                 "enable_custom_interval" -> liveEnableCustomInterval = sp.getBoolean("enable_custom_interval", false)
                 "order_card_language" -> liveOrderCardLanguage = sp.getString("order_card_language", "ar") ?: "ar"
                 "notification_assist_enabled" -> liveNotificationAssistEnabled = sp.getBoolean("notification_assist_enabled", true)
+                "accessibility_mask_enabled" -> {
+                    liveAccessibilityMaskEnabled = sp.getBoolean("accessibility_mask_enabled", true)
+                    applyStealthServiceProfile()
+                }
+                "shizuku_enabled" -> {
+                    liveShizukuEnabled = sp.getBoolean("shizuku_enabled", false)
+                    if (liveShizukuEnabled) {
+                        ShellInputController.ensureBound(applicationContext)
+                    }
+                    applyStealthServiceProfile()
+                }
+                "root_mode_enabled" -> liveRootModeEnabled = sp.getBoolean("root_mode_enabled", false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
@@ -1163,63 +1184,107 @@ class DisplayClarityService : AccessibilityService() {
         val watchdog = Runnable {
             isBatchGestureRunning = false
         }
-        mainHandler.postDelayed(watchdog, 85L)
+        mainHandler.postDelayed(watchdog, 450L)
+
+        val onRejectCompleted = {
+            mainHandler.removeCallbacks(watchdog)
+            isBatchGestureRunning = false
+            notifyDriverRejectedAsync()
+
+            serviceScope.launch {
+                try {
+                    val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                    val reason = "${card.rejectReason ?: "تجاوز الحد الأقصى"} — تم الرفض التلقائي"
+                    DecisionLogStore.recordDecision(
+                        context = this@DisplayClarityService,
+                        deviceId = renderClient.deviceId,
+                        appName = resolvedAppName,
+                        storeName = storeName,
+                        customerDistrict = customerDistrict,
+                        pickupDistanceKm = card.evalPickupKm,
+                        deliveryDistanceKm = card.evalDeliveryKm,
+                        distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                        payoutSar = idAndPayout.second,
+                        status = "rejected",
+                        actionMode = "auto_rejected",
+                        rejectionReason = reason,
+                        autoAccepted = false
+                    )
+                    renderClient.evaluateOrder(
+                        appName = resolvedAppName,
+                        storeName = storeName,
+                        distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                        payoutSar = idAndPayout.second,
+                        orderId = idAndPayout.first,
+                        customerDistrict = customerDistrict,
+                        driverLat = DisplaySyncService.currentLatitude,
+                        driverLng = DisplaySyncService.currentLongitude,
+                        pickupDistanceKm = card.evalPickupKm,
+                        deliveryDistanceKm = card.evalDeliveryKm
+                    )
+                } catch (_: Exception) {}
+            }
+
+            if (pendingRescanAfterBatch) {
+                val rescanPkg = pendingRescanPackage.ifBlank { packageName }
+                pendingRescanAfterBatch = false
+                mainHandler.postDelayed({
+                    try {
+                        val freshRoots = findPackageWindowRoots(rescanPkg)
+                        val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
+                        val freshRoot = activeFresh ?: freshRoots.firstOrNull()
+                        if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
+                            inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
+                        }
+                    } catch (_: Exception) {}
+                }, 12L)
+            }
+        }
+
+        val preferShell = (liveShizukuEnabled && ShellInputController.isShizukuAuthorized()) ||
+            (liveRootModeEnabled && ShellInputController.isRootBinaryPresent())
+
+        if (preferShell) {
+            serviceScope.launch {
+                val shellOk = ShellInputController.tryInjectTap(
+                    context = applicationContext,
+                    useShizuku = liveShizukuEnabled,
+                    useRoot = liveRootModeEnabled,
+                    x = cx.toInt(),
+                    y = cy.toInt()
+                )
+                mainHandler.post {
+                    if (shellOk) {
+                        onRejectCompleted()
+                    } else {
+                        val dispatchedFallback = try {
+                            dispatchGesture(tapGesture, object : GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    onRejectCompleted()
+                                }
+
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    mainHandler.removeCallbacks(watchdog)
+                                    isBatchGestureRunning = false
+                                }
+                            }, null)
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!dispatchedFallback) {
+                            mainHandler.removeCallbacks(watchdog)
+                            isBatchGestureRunning = false
+                        }
+                    }
+                }
+            }
+            return
+        }
 
         val dispatched = try {
             dispatchGesture(tapGesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    mainHandler.removeCallbacks(watchdog)
-                    isBatchGestureRunning = false
-                    notifyDriverRejectedAsync()
-
-                    serviceScope.launch {
-                        try {
-                            val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
-                            val reason = "${card.rejectReason ?: "تجاوز الحد الأقصى"} — تم الرفض التلقائي"
-                            DecisionLogStore.recordDecision(
-                                context = this@DisplayClarityService,
-                                deviceId = renderClient.deviceId,
-                                appName = resolvedAppName,
-                                storeName = storeName,
-                                customerDistrict = customerDistrict,
-                                pickupDistanceKm = card.evalPickupKm,
-                                deliveryDistanceKm = card.evalDeliveryKm,
-                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                                payoutSar = idAndPayout.second,
-                                status = "rejected",
-                                actionMode = "auto_rejected",
-                                rejectionReason = reason,
-                                autoAccepted = false
-                            )
-                            renderClient.evaluateOrder(
-                                appName = resolvedAppName,
-                                storeName = storeName,
-                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                                payoutSar = idAndPayout.second,
-                                orderId = idAndPayout.first,
-                                customerDistrict = customerDistrict,
-                                driverLat = DisplaySyncService.currentLatitude,
-                                driverLng = DisplaySyncService.currentLongitude,
-                                pickupDistanceKm = card.evalPickupKm,
-                                deliveryDistanceKm = card.evalDeliveryKm
-                            )
-                        } catch (_: Exception) {}
-                    }
-
-                    if (pendingRescanAfterBatch) {
-                        val rescanPkg = pendingRescanPackage.ifBlank { packageName }
-                        pendingRescanAfterBatch = false
-                        mainHandler.postDelayed({
-                            try {
-                                val freshRoots = findPackageWindowRoots(rescanPkg)
-                                val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
-                                val freshRoot = activeFresh ?: freshRoots.firstOrNull()
-                                if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
-                                    inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
-                                }
-                            } catch (_: Exception) {}
-                        }, 12L)
-                    }
+                    onRejectCompleted()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1273,131 +1338,193 @@ class DisplayClarityService : AccessibilityService() {
         }
 
         val retryAttempt = failedSwipeCountCache[card.dedupKey] ?: 0
-        val built = buildFastAcceptGestureWithMeta(
+        val plan = buildFastAcceptPlan(
             node = cand.node,
             isSlider = cand.isSlider,
             preBounds = cand.bounds,
             retryAttempt = retryAttempt
         )
-        if (built == null) {
+        if (plan == null) {
             failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
             processedOrdersCache.remove(card.dedupKey)
             dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
             return
         }
 
-        val (gesture, gestureMs, usedPreferRtl) = built
+        val gesture = plan.gesture
+        val gestureMs = plan.durationMs
+        val usedPreferRtl = plan.preferRtl
         val watchdog = Runnable {
             if (isBatchGestureRunning) {
                 isBatchGestureRunning = false
             }
         }
-        mainHandler.postDelayed(watchdog, gestureMs + 450L)
+        mainHandler.postDelayed(watchdog, gestureMs + 750L)
+
+        val onAcceptDispatched: () -> Unit = {
+            mainHandler.removeCallbacks(watchdog)
+
+            // التحقق الفعلي بعد 180ms: هل تحول التطبيق لواجهة «قيد التوصيل» أو اختفى الشريط/انزاح عن الشاشة؟
+            mainHandler.postDelayed({
+                val stageTwoVisible = isStageTwoActiveOnScreen()
+                val stillUntouchedOnOfferScreen = if (stageTwoVisible) {
+                    false
+                } else {
+                    try {
+                        val (scrW, _) = getRealScreenSize()
+                        val liveBounds = Rect()
+                        val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
+                        if (alive) {
+                            cand.node.getBoundsInScreen(liveBounds)
+                            val onHorizontalScreen = liveBounds.centerX() in (scrW * 0.10f).toInt()..(scrW * 0.90f).toInt()
+                            val sameVerticalRow = kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
+                            !liveBounds.isEmpty && onHorizontalScreen && sameVerticalRow
+                        } else {
+                            false
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+
+                if (stillUntouchedOnOfferScreen) {
+                    if (!cand.isSlider) {
+                        try {
+                            var clickNode: AccessibilityNodeInfo? = cand.node
+                            var depth = 0
+                            while (clickNode != null && depth < 3) {
+                                if (clickNode.isClickable && clickNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) break
+                                clickNode = clickNode.parent
+                                depth++
+                            }
+                        } catch (_: Exception) {}
+                    }
+
+                    if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
+                        failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
+                        dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
+                        return@postDelayed
+                    }
+
+                    failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
+                    failedSwipeCountCache.remove(card.dedupKey)
+                    processedOrdersCache.remove(card.dedupKey)
+                    dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
+                    return@postDelayed
+                }
+
+                failedSwipeBackoffCache.remove(card.dedupKey)
+                failedSwipeCountCache.remove(card.dedupKey)
+                if (cand.isSlider && packageName.isNotBlank()) {
+                    packageLearnedRtl[packageName] = usedPreferRtl
+                }
+                notifyDriverAcceptedAsync()
+
+                serviceScope.launch {
+                    try {
+                        val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                        DecisionLogStore.recordDecision(
+                            context = this@DisplayClarityService,
+                            deviceId = renderClient.deviceId,
+                            appName = resolvedAppName,
+                            storeName = storeName,
+                            customerDistrict = customerDistrict,
+                            pickupDistanceKm = card.evalPickupKm,
+                            deliveryDistanceKm = card.evalDeliveryKm,
+                            distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                            payoutSar = idAndPayout.second,
+                            status = "accepted",
+                            actionMode = "auto_accepted",
+                            rejectionReason = null,
+                            autoAccepted = true
+                        )
+                        renderClient.evaluateOrder(
+                            appName = resolvedAppName,
+                            storeName = storeName,
+                            distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                            payoutSar = idAndPayout.second,
+                            orderId = idAndPayout.first,
+                            customerDistrict = customerDistrict,
+                            driverLat = DisplaySyncService.currentLatitude,
+                            driverLng = DisplaySyncService.currentLongitude,
+                            pickupDistanceKm = card.evalPickupKm,
+                            deliveryDistanceKm = card.evalDeliveryKm
+                        )
+                    } catch (_: Exception) {}
+                }
+
+                if (!stageTwoVisible && index + 1 < matchingBatch.size) {
+                    dispatchInstantAcceptChain(matchingBatch, index + 1, true, packageName, resolvedAppName)
+                } else {
+                    isBatchGestureRunning = false
+                    startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
+                }
+            }, 180L)
+        }
+
+        val preferShell = (liveShizukuEnabled && ShellInputController.isShizukuAuthorized()) ||
+            (liveRootModeEnabled && ShellInputController.isRootBinaryPresent())
+
+        if (preferShell) {
+            serviceScope.launch {
+                val shellOk = if (plan.isSlider) {
+                    ShellInputController.tryInjectSwipe(
+                        context = applicationContext,
+                        useShizuku = liveShizukuEnabled,
+                        useRoot = liveRootModeEnabled,
+                        x1 = plan.startX.toInt(),
+                        y1 = plan.startY.toInt(),
+                        x2 = plan.endX.toInt(),
+                        y2 = plan.endY.toInt(),
+                        durationMs = gestureMs.toInt()
+                    )
+                } else {
+                    ShellInputController.tryInjectTap(
+                        context = applicationContext,
+                        useShizuku = liveShizukuEnabled,
+                        useRoot = liveRootModeEnabled,
+                        x = plan.startX.toInt(),
+                        y = plan.startY.toInt()
+                    )
+                }
+                mainHandler.post {
+                    if (shellOk) {
+                        onAcceptDispatched()
+                    } else {
+                        val dispatchedFallback = try {
+                            dispatchGesture(gesture, object : GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    onAcceptDispatched()
+                                }
+
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    mainHandler.removeCallbacks(watchdog)
+                                    failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
+                                    failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
+                                    processedOrdersCache.remove(card.dedupKey)
+                                    dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
+                                }
+                            }, null)
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!dispatchedFallback) {
+                            mainHandler.removeCallbacks(watchdog)
+                            failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
+                            failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
+                            processedOrdersCache.remove(card.dedupKey)
+                            dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
+                        }
+                    }
+                }
+            }
+            return
+        }
 
         val dispatched = try {
             dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    mainHandler.removeCallbacks(watchdog)
-
-                    // التحقق الفعلي بعد 140ms: هل تحول التطبيق لواجهة «قيد التوصيل» أو اختفى الشريط/انزاح عن الشاشة؟
-                    mainHandler.postDelayed({
-                        val stageTwoVisible = isStageTwoActiveOnScreen()
-                        val stillUntouchedOnOfferScreen = if (stageTwoVisible) {
-                            false
-                        } else {
-                            try {
-                                val (scrW, _) = getRealScreenSize()
-                                val liveBounds = Rect()
-                                val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
-                                if (alive) {
-                                    cand.node.getBoundsInScreen(liveBounds)
-                                    val onHorizontalScreen = liveBounds.centerX() in (scrW * 0.10f).toInt()..(scrW * 0.90f).toInt()
-                                    val sameVerticalRow = kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
-                                    !liveBounds.isEmpty && onHorizontalScreen && sameVerticalRow
-                                } else {
-                                    false
-                                }
-                            } catch (_: Exception) {
-                                false
-                            }
-                        }
-
-                        if (stillUntouchedOnOfferScreen) {
-                            // إذا لم تتجاوب البطاقة بعد النقر المباشر، نجرب ACTION_CLICK فوراً
-                            if (!cand.isSlider) {
-                                try {
-                                    var clickNode: AccessibilityNodeInfo? = cand.node
-                                    var depth = 0
-                                    while (clickNode != null && depth < 3) {
-                                        if (clickNode.isClickable && clickNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) break
-                                        clickNode = clickNode.parent
-                                        depth++
-                                    }
-                                } catch (_: Exception) {}
-                            }
-
-                            if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
-                                failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
-                                dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
-                                return@postDelayed
-                            }
-
-                            // فشل فعلي بعد المحاولات: لا تصدر صوت قبول ولا تسجل قبولاً وهمياً ولا تقفل 5 ثوانٍ
-                            failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
-                            failedSwipeCountCache.remove(card.dedupKey)
-                            processedOrdersCache.remove(card.dedupKey)
-                            dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
-                            return@postDelayed
-                        }
-
-                        // تم القبول المؤكد (ظهر تبويب قيد التوصيل أو اختفى شريط العرض)
-                        failedSwipeBackoffCache.remove(card.dedupKey)
-                        failedSwipeCountCache.remove(card.dedupKey)
-                        if (cand.isSlider && packageName.isNotBlank()) {
-                            packageLearnedRtl[packageName] = usedPreferRtl
-                        }
-                        notifyDriverAcceptedAsync()
-
-                        serviceScope.launch {
-                            try {
-                                val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
-                                DecisionLogStore.recordDecision(
-                                    context = this@DisplayClarityService,
-                                    deviceId = renderClient.deviceId,
-                                    appName = resolvedAppName,
-                                    storeName = storeName,
-                                    customerDistrict = customerDistrict,
-                                    pickupDistanceKm = card.evalPickupKm,
-                                    deliveryDistanceKm = card.evalDeliveryKm,
-                                    distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                                    payoutSar = idAndPayout.second,
-                                    status = "accepted",
-                                    actionMode = "auto_accepted",
-                                    rejectionReason = null,
-                                    autoAccepted = true
-                                )
-                                renderClient.evaluateOrder(
-                                    appName = resolvedAppName,
-                                    storeName = storeName,
-                                    distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                                    payoutSar = idAndPayout.second,
-                                    orderId = idAndPayout.first,
-                                    customerDistrict = customerDistrict,
-                                    driverLat = DisplaySyncService.currentLatitude,
-                                    driverLng = DisplaySyncService.currentLongitude,
-                                    pickupDistanceKm = card.evalPickupKm,
-                                    deliveryDistanceKm = card.evalDeliveryKm
-                                )
-                            } catch (_: Exception) {}
-                        }
-
-                        if (!stageTwoVisible && index + 1 < matchingBatch.size) {
-                            dispatchInstantAcceptChain(matchingBatch, index + 1, true, packageName, resolvedAppName)
-                        } else {
-                            isBatchGestureRunning = false
-                            startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
-                        }
-                    }, 180L)
+                    onAcceptDispatched()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1909,30 +2036,51 @@ class DisplayClarityService : AccessibilityService() {
         } ?: false
     }
 
+    private data class BuiltGesturePlan(
+        val gesture: GestureDescription,
+        val durationMs: Long,
+        val preferRtl: Boolean,
+        val isSlider: Boolean,
+        val startX: Float,
+        val startY: Float,
+        val endX: Float,
+        val endY: Float
+    )
+
     private fun buildFastAcceptGesture(
         node: AccessibilityNodeInfo?,
         isSlider: Boolean,
         preBounds: Rect? = null,
         flipSwipeDirection: Boolean = false
     ): Pair<GestureDescription, Long>? {
-        val res = buildFastAcceptGestureWithMeta(
+        val res = buildFastAcceptPlan(
             node = node,
             isSlider = isSlider,
             preBounds = preBounds,
             retryAttempt = if (flipSwipeDirection) 1 else 0
         ) ?: return null
-        return res.first to res.second
+        return res.gesture to res.durationMs
     }
 
-    /**
-     * بناء إيماءة السحب/النقر الحقيقية المتوافقة مع جميع الشاشات (60/90/120Hz) مع القفل الدقيق على المقبض ومنع السحب خارج الحدود
-     */
     private fun buildFastAcceptGestureWithMeta(
         node: AccessibilityNodeInfo?,
         isSlider: Boolean,
         preBounds: Rect? = null,
         retryAttempt: Int = 0
     ): Triple<GestureDescription, Long, Boolean>? {
+        val plan = buildFastAcceptPlan(node, isSlider, preBounds, retryAttempt) ?: return null
+        return Triple(plan.gesture, plan.durationMs, plan.preferRtl)
+    }
+
+    /**
+     * بناء إيماءة السحب/النقر الحقيقية المتوافقة مع جميع الشاشات (60/90/120Hz) مع القفل الدقيق على المقبض ومنع السحب خارج الحدود
+     */
+    private fun buildFastAcceptPlan(
+        node: AccessibilityNodeInfo?,
+        isSlider: Boolean,
+        preBounds: Rect? = null,
+        retryAttempt: Int = 0
+    ): BuiltGesturePlan? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         if (node == null) return null
 
@@ -1998,7 +2146,7 @@ class DisplayClarityService : AccessibilityService() {
             val tapGesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
                 .build()
-            return Triple(tapGesture, tapDurationMs, false)
+            return BuiltGesturePlan(tapGesture, tapDurationMs, false, false, cx, cy, cx, cy)
         }
 
         val trackLeft = if (bounds.width() < screenWidth * 0.72f) {
@@ -2022,7 +2170,7 @@ class DisplayClarityService : AccessibilityService() {
             val tapGesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
                 .build()
-            return Triple(tapGesture, tapDurationMs, false)
+            return BuiltGesturePlan(tapGesture, tapDurationMs, false, false, cx, cy, cx, cy)
         }
 
         val isLocateApp = currentPkg.contains(S.targetPkgTokens[1])
@@ -2096,7 +2244,16 @@ class DisplayClarityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(swipePath, 0L, strokeDurationMs))
             .build()
 
-        return Triple(swipeGesture, strokeDurationMs, preferRtl)
+        return BuiltGesturePlan(
+            gesture = swipeGesture,
+            durationMs = strokeDurationMs,
+            preferRtl = preferRtl,
+            isSlider = true,
+            startX = startJitterX,
+            startY = startJitterY,
+            endX = settleX,
+            endY = settleY
+        )
     }
 
     private suspend fun performAcceptSuspended(
@@ -2106,8 +2263,35 @@ class DisplayClarityService : AccessibilityService() {
         preBounds: Rect? = null
     ): Boolean {
         if (isFollowUpInBatch) delay(2L)
-        val built = buildFastAcceptGesture(node, isSlider, preBounds) ?: return false
-        return dispatchGestureAwaitingCompletion(built.first, built.second + 80L)
+        val plan = buildFastAcceptPlan(node, isSlider, preBounds) ?: return false
+        val preferShell = (liveShizukuEnabled && ShellInputController.isShizukuAuthorized()) ||
+            (liveRootModeEnabled && ShellInputController.isRootBinaryPresent())
+        if (preferShell) {
+            val shellOk = withContext(Dispatchers.IO) {
+                if (plan.isSlider) {
+                    ShellInputController.tryInjectSwipe(
+                        context = applicationContext,
+                        useShizuku = liveShizukuEnabled,
+                        useRoot = liveRootModeEnabled,
+                        x1 = plan.startX.toInt(),
+                        y1 = plan.startY.toInt(),
+                        x2 = plan.endX.toInt(),
+                        y2 = plan.endY.toInt(),
+                        durationMs = plan.durationMs.toInt()
+                    )
+                } else {
+                    ShellInputController.tryInjectTap(
+                        context = applicationContext,
+                        useShizuku = liveShizukuEnabled,
+                        useRoot = liveRootModeEnabled,
+                        x = plan.startX.toInt(),
+                        y = plan.startY.toInt()
+                    )
+                }
+            }
+            if (shellOk) return true
+        }
+        return dispatchGestureAwaitingCompletion(plan.gesture, plan.durationMs + 80L)
     }
 
     private suspend fun executeFallbackAccept(root: AccessibilityNodeInfo): Boolean {

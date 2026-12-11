@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
 
         renderClient = RenderApiClient(this)
         bridge = WebAppBridge(this)
+        ShellInputController.init(this)
 
         setupSingleAppUi()
 
@@ -126,6 +127,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("shizuku_enabled", false)) {
+            ShellInputController.ensureBound(this)
+        }
         syncStateToWeb()
     }
 
@@ -422,6 +427,18 @@ class MainActivity : AppCompatActivity() {
             val isOverlay = QuickControlService.isOverlayShowing && isLicensed
             val isAccessibility = isAccessibilityServiceEnabled()
             val isNotificationListener = isNotificationListenerEnabled()
+            val isShizukuInstalled = ShellInputController.isShizukuInstalled(this@MainActivity)
+            val isShizukuRunning = ShellInputController.isShizukuRunning()
+            val isShizukuAuthorized = ShellInputController.isShizukuAuthorized()
+            val isShizukuReady = ShellInputController.isShizukuReady()
+            val isRootAvailable = ShellInputController.isRootBinaryPresent()
+            val shizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
+            val rootModeEnabled = prefs.getBoolean("root_mode_enabled", false)
+            val activeInputEngine = when {
+                shizukuEnabled && isShizukuAuthorized -> "shizuku"
+                rootModeEnabled && isRootAvailable -> "root"
+                else -> "accessibility"
+            }
             val lat = DisplaySyncService.currentLatitude ?: 0.0
             val lng = DisplaySyncService.currentLongitude ?: 0.0
             val justSavedFromWeb = (android.os.SystemClock.elapsedRealtime() - WebAppBridge.lastWebSettingsSaveElapsedMs) < 2000L
@@ -434,6 +451,7 @@ class MainActivity : AppCompatActivity() {
                 val testMode = prefs.getBoolean("test_mode", false)
                 val distanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
                 val notificationAssistEnabled = prefs.getBoolean("notification_assist_enabled", true)
+                val accessibilityMaskEnabled = prefs.getBoolean("accessibility_mask_enabled", true)
                 val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
                 val deliveryKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
                 """
@@ -442,6 +460,9 @@ class MainActivity : AppCompatActivity() {
                         testMode: $testMode,
                         distanceRuleEnabled: $distanceRuleEnabled,
                         notificationAssistEnabled: $notificationAssistEnabled,
+                        accessibilityMaskEnabled: $accessibilityMaskEnabled,
+                        shizukuEnabled: $shizukuEnabled,
+                        rootModeEnabled: $rootModeEnabled,
                         maxPickupDistanceKm: $pickupKm,
                         maxDistanceKm: $deliveryKm
                 """.trimIndent()
@@ -457,6 +478,12 @@ class MainActivity : AppCompatActivity() {
                         isOverlayShowing: $isOverlay,
                         isAccessibilityEnabled: $isAccessibility,
                         isNotificationListenerEnabled: $isNotificationListener,
+                        isShizukuInstalled: $isShizukuInstalled,
+                        isShizukuRunning: $isShizukuRunning,
+                        isShizukuAuthorized: $isShizukuAuthorized,
+                        isShizukuReady: $isShizukuReady,
+                        isRootAvailable: $isRootAvailable,
+                        activeInputEngine: "$activeInputEngine",
                         lat: $lat,
                         lng: $lng
                         $settingsFields

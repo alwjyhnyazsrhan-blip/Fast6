@@ -41,6 +41,8 @@ class QuickControlService : Service() {
     private var autoRejectSwitch: Switch? = null
     private var testModeSwitch: Switch? = null
     private var notifAssistSwitch: Switch? = null
+    private var accessibilityMaskSwitch: Switch? = null
+    private var shizukuSwitch: Switch? = null
     private var distanceRuleSwitch: Switch? = null
     private var notifPermissionBtn: Button? = null
     private var pickupInput: EditText? = null
@@ -343,10 +345,29 @@ class QuickControlService : Service() {
         }
         notifAssistSwitch = notifSw
 
+        val (maskRow, maskSw) = makeSwitchRow("قناع إخفاء الأتمتة 🛡️", "تخفيف بصمة خدمات الوصول عن التطبيقات") { checked ->
+            prefs.edit().putBoolean("accessibility_mask_enabled", checked).apply()
+            DisplayClarityService.syncFromPreferences(this)
+            notifyStateChanged()
+        }
+        accessibilityMaskSwitch = maskSw
+
+        val (shizukuRow, shizukuSw) = makeSwitchRow("محرك Shizuku (بدون روت) ⚡", "سحب ونقر على مستوى النظام عبر ADB") { checked ->
+            prefs.edit().putBoolean("shizuku_enabled", checked).apply()
+            if (checked) {
+                ShellInputController.requestPermission(this)
+            }
+            DisplayClarityService.syncFromPreferences(this)
+            notifyStateChanged()
+        }
+        shizukuSwitch = shizukuSw
+
         autoCard.addView(acceptRow)
         autoCard.addView(rejectRow)
         autoCard.addView(testRow)
         autoCard.addView(notifRow)
+        autoCard.addView(maskRow)
+        autoCard.addView(shizukuRow)
         panel.addView(autoCard)
 
         val nPermBtn = Button(this).apply {
@@ -521,6 +542,9 @@ class QuickControlService : Service() {
                     .putBoolean("test_mode", false)
                     .putBoolean("distance_rule_enabled", true)
                     .putBoolean("notification_assist_enabled", true)
+                    .putBoolean("accessibility_mask_enabled", true)
+                    .putBoolean("shizuku_enabled", false)
+                    .putBoolean("root_mode_enabled", false)
                     .putFloat("max_pickup_distance_km", 1.5f)
                     .putFloat("max_distance_km", 3.0f)
                     .commit()
@@ -586,6 +610,9 @@ class QuickControlService : Service() {
         val autoReject = prefs.getBoolean("auto_reject", false)
         val testMode = prefs.getBoolean("test_mode", false)
         val notifAssist = prefs.getBoolean("notification_assist_enabled", true)
+        val maskEnabled = prefs.getBoolean("accessibility_mask_enabled", true)
+        val shizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
+        val shizukuAuth = ShellInputController.isShizukuAuthorized()
         val notifGranted = OrderNotificationListenerService.isPermissionGranted(this)
         val distanceEnabled = prefs.getBoolean("distance_rule_enabled", true)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
@@ -603,8 +630,9 @@ class QuickControlService : Service() {
             }
 
             notifPermissionBtn?.apply {
+                val shizukuTag = if (shizukuEnabled && shizukuAuth) " • ⚡ Shizuku متصل" else ""
                 text = if (notifGranted) {
-                    "🔔 مستمع الإشعارات + 🛡️ قناع الإخفاء: مفعل ✅"
+                    "🔔 الإشعارات: مفعل ✅$shizukuTag"
                 } else {
                     "🔔 تفعيل صلاحية الإشعارات الذكية ⚡"
                 }
@@ -620,6 +648,8 @@ class QuickControlService : Service() {
             autoRejectSwitch?.isChecked = autoReject
             testModeSwitch?.isChecked = testMode
             notifAssistSwitch?.isChecked = notifAssist
+            accessibilityMaskSwitch?.isChecked = maskEnabled
+            shizukuSwitch?.isChecked = shizukuEnabled
             distanceRuleSwitch?.isChecked = distanceEnabled
             if (updateInputs) {
                 val pickupStr = String.format(java.util.Locale.US, "%.1f", pickupKm)

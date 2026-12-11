@@ -13,7 +13,8 @@ import {
   RefreshCw,
   Target,
   Zap,
-  Bell
+  Bell,
+  Cpu
 } from 'lucide-react';
 import { getNativeBridge, isRunningInAndroidApp } from '../utils/nativeBridge';
 import { LocateGoSettings, LocateGoStatus } from '../types';
@@ -23,6 +24,7 @@ interface AndroidNativeControlsProps {
   status: LocateGoStatus;
   onTogglePower: () => void;
   onUpdateSettings: (newSettings: Partial<LocateGoSettings>) => void;
+  onOpenNonRootStealth?: (tab?: 'methods' | 'stealth') => void;
 }
 
 const TARGET_PACKAGES_INFO = [
@@ -39,6 +41,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
   status,
   onTogglePower,
   onUpdateSettings,
+  onOpenNonRootStealth,
 }) => {
   const isAndroid = isRunningInAndroidApp();
   const [nativeStatus, setNativeStatus] = useState<{
@@ -47,6 +50,10 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     isOverlayShowing?: boolean;
     isAccessibilityEnabled?: boolean;
     isNotificationListenerEnabled?: boolean;
+    isShizukuRunning?: boolean;
+    isShizukuAuthorized?: boolean;
+    isRootAvailable?: boolean;
+    activeInputEngine?: string;
     currentLatitude?: number | null;
     currentLongitude?: number | null;
     isNativeApp?: boolean;
@@ -145,15 +152,27 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </div>
         </div>
 
-        {isAndroid && (
-          <button
-            onClick={refreshNativeState}
-            className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>تحديث حالة النظام</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {onOpenNonRootStealth && (
+            <button
+              type="button"
+              onClick={() => onOpenNonRootStealth('methods')}
+              className="flex items-center gap-1.5 text-xs text-emerald-300 hover:text-emerald-200 bg-emerald-950/50 border border-emerald-500/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Shizuku والروت وقناع الإخفاء</span>
+            </button>
+          )}
+          {isAndroid && (
+            <button
+              onClick={refreshNativeState}
+              className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>تحديث حالة النظام</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Quick Action Grid */}
@@ -317,6 +336,10 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           <span>القبول التلقائي: <strong className={settings.autoAccept ? 'text-emerald-400' : 'text-slate-400'}>{settings.autoAccept ? 'مفعل' : 'معطل'}</strong></span>
           <span>•</span>
           <span>الرفض التلقائي: <strong className={settings.autoReject ? 'text-rose-400' : 'text-slate-400'}>{settings.autoReject ? 'مفعل' : 'معطل'}</strong></span>
+          <span>•</span>
+          <span>قناع الإخفاء: <strong className={(settings.accessibilityMaskEnabled ?? true) ? 'text-emerald-400' : 'text-slate-400'}>{(settings.accessibilityMaskEnabled ?? true) ? 'نشط 🛡️' : 'متوقف'}</strong></span>
+          <span>•</span>
+          <span>Shizuku ADB: <strong className={settings.shizukuEnabled ? 'text-cyan-300' : 'text-slate-400'}>{settings.shizukuEnabled ? (nativeStatus.isShizukuAuthorized ? 'متصل ⚡' : 'مفعل') : 'احتياطي'}</strong></span>
           {settings.testMode && (
             <>
               <span>•</span>

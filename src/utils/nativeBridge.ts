@@ -12,6 +12,8 @@ export interface LocateGoNativeInterface {
   isAccessibilityEnabled?(): boolean;
   openNotificationListenerSettings?(): void;
   isNotificationListenerEnabled?(): boolean;
+  requestShizukuPermission?(): boolean;
+  openShizukuSettings?(): void;
   toggleFloatingOverlay(): void;
   requestBatteryOptimization(): void;
   showToast(message: string): void;
@@ -26,6 +28,17 @@ export interface LocateGoNativeInterface {
   clearLocalOrders?(): boolean;
 }
 
+export interface NativeAutomationStatus {
+  isAccessibilityEnabled: boolean;
+  isNotificationListenerEnabled: boolean;
+  isShizukuInstalled: boolean;
+  isShizukuRunning: boolean;
+  isShizukuAuthorized: boolean;
+  isShizukuReady: boolean;
+  isRootAvailable: boolean;
+  activeInputEngine: 'shizuku' | 'root' | 'accessibility';
+}
+
 declare global {
   interface Window {
     LocateGoNative?: LocateGoNativeInterface;
@@ -36,6 +49,12 @@ declare global {
       isOverlayShowing: boolean;
       isAccessibilityEnabled?: boolean;
       isNotificationListenerEnabled?: boolean;
+      isShizukuInstalled?: boolean;
+      isShizukuRunning?: boolean;
+      isShizukuAuthorized?: boolean;
+      isShizukuReady?: boolean;
+      isRootAvailable?: boolean;
+      activeInputEngine?: 'shizuku' | 'root' | 'accessibility';
       lat: number;
       lng: number;
       autoAccept?: boolean;
@@ -43,6 +62,9 @@ declare global {
       testMode?: boolean;
       distanceRuleEnabled?: boolean;
       notificationAssistEnabled?: boolean;
+      accessibilityMaskEnabled?: boolean;
+      shizukuEnabled?: boolean;
+      rootModeEnabled?: boolean;
       maxPickupDistanceKm?: number;
       maxDistanceKm?: number;
     }) => void;

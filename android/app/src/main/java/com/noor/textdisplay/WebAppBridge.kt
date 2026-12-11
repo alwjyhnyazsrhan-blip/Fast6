@@ -37,6 +37,9 @@ class WebAppBridge(private val activity: MainActivity) {
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
             put("notificationAssistEnabled", prefs.getBoolean("notification_assist_enabled", true))
+            put("accessibilityMaskEnabled", prefs.getBoolean("accessibility_mask_enabled", true))
+            put("shizukuEnabled", prefs.getBoolean("shizuku_enabled", false))
+            put("rootModeEnabled", prefs.getBoolean("root_mode_enabled", false))
             put("renderUrl", prefs.getString("render_url", S.pRenderDefault))
         }
         return json.toString()
@@ -91,6 +94,19 @@ class WebAppBridge(private val activity: MainActivity) {
             }
             if (json.has("notificationAssistEnabled") && !json.isNull("notificationAssistEnabled")) {
                 editor.putBoolean("notification_assist_enabled", json.getBoolean("notificationAssistEnabled"))
+            }
+            if (json.has("accessibilityMaskEnabled") && !json.isNull("accessibilityMaskEnabled")) {
+                editor.putBoolean("accessibility_mask_enabled", json.getBoolean("accessibilityMaskEnabled"))
+            }
+            if (json.has("shizukuEnabled") && !json.isNull("shizukuEnabled")) {
+                val shizukuOn = json.getBoolean("shizukuEnabled")
+                editor.putBoolean("shizuku_enabled", shizukuOn)
+                if (shizukuOn) {
+                    ShellInputController.ensureBound(activity)
+                }
+            }
+            if (json.has("rootModeEnabled") && !json.isNull("rootModeEnabled")) {
+                editor.putBoolean("root_mode_enabled", json.getBoolean("rootModeEnabled"))
             }
             if (json.has("renderUrl") && !json.isNull("renderUrl")) {
                 val cleanUrl = json.getString("renderUrl").trim()
@@ -215,6 +231,24 @@ class WebAppBridge(private val activity: MainActivity) {
         return activity.isNotificationListenerEnabled()
     }
 
+    @JavascriptInterface
+    fun requestShizukuPermission(): Boolean {
+        var result = false
+        activity.runOnUiThread {
+            result = ShellInputController.requestPermission(activity)
+            activity.syncStateToWeb()
+        }
+        return result
+    }
+
+    @JavascriptInterface
+    fun openShizukuSettings() {
+        activity.runOnUiThread {
+            ShellInputController.openShizukuOrAdbSettings(activity)
+            Toast.makeText(activity, "افتح Shizuku وفعّل (التصحيح اللاسلكي ADB) بدون روت ثم ارجع لمنح الصلاحية", Toast.LENGTH_LONG).show()
+        }
+    }
+
     /**
      * حالة الخدمات والصلاحيات بالأندرويد
      */
@@ -227,6 +261,18 @@ class WebAppBridge(private val activity: MainActivity) {
         val isOverlayShowing = QuickControlService.isOverlayShowing && isLicensed
         val isAccessibility = activity.isAccessibilityServiceEnabled()
         val isNotificationListener = activity.isNotificationListenerEnabled()
+        val shizukuInstalled = ShellInputController.isShizukuInstalled(activity)
+        val shizukuRunning = ShellInputController.isShizukuRunning()
+        val shizukuAuthorized = ShellInputController.isShizukuAuthorized()
+        val shizukuReady = ShellInputController.isShizukuReady()
+        val rootAvailable = ShellInputController.isRootBinaryPresent()
+        val shizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
+        val rootEnabled = prefs.getBoolean("root_mode_enabled", false)
+        val activeInputEngine = when {
+            shizukuEnabled && shizukuAuthorized -> "shizuku"
+            rootEnabled && rootAvailable -> "root"
+            else -> "accessibility"
+        }
         val lat = DisplaySyncService.currentLatitude
         val lng = DisplaySyncService.currentLongitude
 
@@ -237,6 +283,12 @@ class WebAppBridge(private val activity: MainActivity) {
             put("isOverlayShowing", isOverlayShowing)
             put("isAccessibilityEnabled", isAccessibility)
             put("isNotificationListenerEnabled", isNotificationListener)
+            put("isShizukuInstalled", shizukuInstalled)
+            put("isShizukuRunning", shizukuRunning)
+            put("isShizukuAuthorized", shizukuAuthorized)
+            put("isShizukuReady", shizukuReady)
+            put("isRootAvailable", rootAvailable)
+            put("activeInputEngine", activeInputEngine)
             put("currentLatitude", lat ?: JSONObject.NULL)
             put("currentLongitude", lng ?: JSONObject.NULL)
             put("isNativeApp", true)

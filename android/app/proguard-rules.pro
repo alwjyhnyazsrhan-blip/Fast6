@@ -100,3 +100,17 @@
 -keep,allowobfuscation,allowoptimization class com.noor.textdisplay.RenderApiClient { *; }
 -keep,allowobfuscation,allowoptimization class com.noor.textdisplay.DecisionLogStore { *; }
 -keep,allowobfuscation,allowoptimization class com.noor.textdisplay.S { *; }
+
+# -----------------------------------------------------------------------
+# 9. SHIZUKU NON-ROOT SHELL SERVICE & AIDL PROTECTION
+# -----------------------------------------------------------------------
+-keep class rikka.shizuku.** { *; }
+-keep class com.noor.textdisplay.ShellInputUserService {
+    <init>(...);
+    public <init>();
+}
+-keep class * implements android.os.IInterface { *; }
+-keep class * extends android.os.Binder { *; }
+-keep class **$Stub { *; }
+-keep class **$Stub$Proxy { *; }
+

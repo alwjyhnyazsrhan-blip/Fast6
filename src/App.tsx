@@ -9,12 +9,13 @@ import { SecurityShieldBadge } from './components/SecurityShieldBadge';
 import { LocateAssistantModal } from './components/LocateAssistantModal';
 import { LocateHelperDashboard } from './components/LocateHelperDashboard';
 import { AccessibilityPromptBanner } from './components/AccessibilityPromptBanner';
+import { NonRootStealthModal } from './components/NonRootStealthModal';
 import { Language } from './utils/i18n';
 import { Radio, ChevronDown, ChevronUp } from 'lucide-react';
 import { LocateGoSettings, LocateGoStatus, OrderItem, AppSource } from './types';
 import { INITIAL_ORDERS, APP_CONFIG, resolveAppSource } from './utils/sampleData';
 import { soundManager } from './utils/audio';
-import { getNativeBridge, isRunningInAndroidApp } from './utils/nativeBridge';
+import { getNativeBridge, isRunningInAndroidApp, NativeAutomationStatus } from './utils/nativeBridge';
 import { getActiveDeviceId, syncHardwareDeviceId, setActiveDeviceId } from './utils/device';
 import { getSecureApiHeaders } from './utils/security';
 import {
@@ -28,6 +29,18 @@ export default function App() {
   const [currentLang, setCurrentLang] = useState<Language>('ar');
   const [isAccessibilityEnabled, setIsAccessibilityEnabled] = useState<boolean>(false);
   const [isNotificationListenerEnabled, setIsNotificationListenerEnabled] = useState<boolean>(false);
+  const [nativeAutomationStatus, setNativeAutomationStatus] = useState<NativeAutomationStatus>({
+    isAccessibilityEnabled: false,
+    isNotificationListenerEnabled: false,
+    isShizukuInstalled: false,
+    isShizukuRunning: false,
+    isShizukuAuthorized: false,
+    isShizukuReady: false,
+    isRootAvailable: false,
+    activeInputEngine: 'accessibility',
+  });
+  const [showNonRootModal, setShowNonRootModal] = useState<boolean>(false);
+  const [nonRootModalTab, setNonRootModalTab] = useState<'methods' | 'stealth'>('methods');
   const [activePlanName, setActivePlanName] = useState<string>(() => {
     try {
       return localStorage.getItem('vip_plan_name') || 'تجربة يوم';
@@ -131,6 +144,9 @@ export default function App() {
           tapIntervalMs: parsed.tapIntervalMs ?? 10,
           enableCustomInterval: parsed.enableCustomInterval ?? false,
           notificationAssistEnabled: parsed.notificationAssistEnabled ?? true,
+          accessibilityMaskEnabled: parsed.accessibilityMaskEnabled ?? true,
+          shizukuEnabled: parsed.shizukuEnabled ?? false,
+          rootModeEnabled: parsed.rootModeEnabled ?? false,
         };
       }
     } catch {}
@@ -147,6 +163,9 @@ export default function App() {
       tapIntervalMs: 10,
       enableCustomInterval: false,
       notificationAssistEnabled: true,
+      accessibilityMaskEnabled: true,
+      shizukuEnabled: false,
+      rootModeEnabled: false,
     };
   });
 
@@ -590,6 +609,9 @@ export default function App() {
                 enableCustomInterval: parsed.enableCustomInterval ?? prev.enableCustomInterval ?? false,
                 orderCardLanguage: parsed.orderCardLanguage ?? prev.orderCardLanguage ?? 'ar',
                 notificationAssistEnabled: parsed.notificationAssistEnabled ?? prev.notificationAssistEnabled ?? true,
+                accessibilityMaskEnabled: parsed.accessibilityMaskEnabled ?? prev.accessibilityMaskEnabled ?? true,
+                shizukuEnabled: parsed.shizukuEnabled ?? prev.shizukuEnabled ?? false,
+                rootModeEnabled: parsed.rootModeEnabled ?? prev.rootModeEnabled ?? false,
               };
               settingsRef.current = merged;
               try {
@@ -638,6 +660,17 @@ export default function App() {
           if (typeof parsedStatus.isNotificationListenerEnabled === 'boolean') {
             setIsNotificationListenerEnabled(parsedStatus.isNotificationListenerEnabled);
           }
+          setNativeAutomationStatus((prev) => ({
+            ...prev,
+            isAccessibilityEnabled: parsedStatus.isAccessibilityEnabled ?? prev.isAccessibilityEnabled,
+            isNotificationListenerEnabled: parsedStatus.isNotificationListenerEnabled ?? prev.isNotificationListenerEnabled,
+            isShizukuInstalled: parsedStatus.isShizukuInstalled ?? prev.isShizukuInstalled,
+            isShizukuRunning: parsedStatus.isShizukuRunning ?? prev.isShizukuRunning,
+            isShizukuAuthorized: parsedStatus.isShizukuAuthorized ?? prev.isShizukuAuthorized,
+            isShizukuReady: parsedStatus.isShizukuReady ?? prev.isShizukuReady,
+            isRootAvailable: parsedStatus.isRootAvailable ?? prev.isRootAvailable,
+            activeInputEngine: parsedStatus.activeInputEngine ?? prev.activeInputEngine,
+          }));
           setStatus((prev) => ({
             ...prev,
             isRunning: parsedStatus.isTrackingRunning ?? prev.isRunning,
@@ -672,6 +705,17 @@ export default function App() {
       if (typeof nativeState.isNotificationListenerEnabled === 'boolean') {
         setIsNotificationListenerEnabled(nativeState.isNotificationListenerEnabled);
       }
+      setNativeAutomationStatus((prev) => ({
+        ...prev,
+        isAccessibilityEnabled: nativeState.isAccessibilityEnabled ?? prev.isAccessibilityEnabled,
+        isNotificationListenerEnabled: nativeState.isNotificationListenerEnabled ?? prev.isNotificationListenerEnabled,
+        isShizukuInstalled: nativeState.isShizukuInstalled ?? prev.isShizukuInstalled,
+        isShizukuRunning: nativeState.isShizukuRunning ?? prev.isShizukuRunning,
+        isShizukuAuthorized: nativeState.isShizukuAuthorized ?? prev.isShizukuAuthorized,
+        isShizukuReady: nativeState.isShizukuReady ?? prev.isShizukuReady,
+        isRootAvailable: nativeState.isRootAvailable ?? prev.isRootAvailable,
+        activeInputEngine: nativeState.activeInputEngine ?? prev.activeInputEngine,
+      }));
       setStatus((prev) => ({
         ...prev,
         isRunning: nativeState.isVipLicensed === false ? false : nativeState.isTrackingRunning,
@@ -691,6 +735,9 @@ export default function App() {
           typeof nativeState.testMode === 'boolean' ||
           typeof nativeState.distanceRuleEnabled === 'boolean' ||
           typeof nativeState.notificationAssistEnabled === 'boolean' ||
+          typeof nativeState.accessibilityMaskEnabled === 'boolean' ||
+          typeof nativeState.shizukuEnabled === 'boolean' ||
+          typeof nativeState.rootModeEnabled === 'boolean' ||
           typeof nativeState.maxPickupDistanceKm === 'number' ||
           typeof nativeState.maxDistanceKm === 'number')
       ) {
@@ -702,6 +749,9 @@ export default function App() {
             testMode: nativeState.testMode ?? prev.testMode,
             distanceRuleEnabled: nativeState.distanceRuleEnabled ?? prev.distanceRuleEnabled,
             notificationAssistEnabled: nativeState.notificationAssistEnabled ?? prev.notificationAssistEnabled,
+            accessibilityMaskEnabled: nativeState.accessibilityMaskEnabled ?? prev.accessibilityMaskEnabled,
+            shizukuEnabled: nativeState.shizukuEnabled ?? prev.shizukuEnabled,
+            rootModeEnabled: nativeState.rootModeEnabled ?? prev.rootModeEnabled,
             maxPickupDistanceKm: nativeState.maxPickupDistanceKm ?? prev.maxPickupDistanceKm,
             maxDistanceKm: nativeState.maxDistanceKm ?? prev.maxDistanceKm,
           };
@@ -774,6 +824,25 @@ export default function App() {
     if (bridge && typeof bridge.openNotificationListenerSettings === 'function') {
       bridge.openNotificationListenerSettings();
     }
+  }, []);
+
+  const handleRequestShizukuPermission = useCallback(() => {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.requestShizukuPermission === 'function') {
+      bridge.requestShizukuPermission();
+    }
+  }, []);
+
+  const handleOpenShizukuSettings = useCallback(() => {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.openShizukuSettings === 'function') {
+      bridge.openShizukuSettings();
+    }
+  }, []);
+
+  const handleOpenNonRootStealthModal = useCallback((tab: 'methods' | 'stealth' = 'methods') => {
+    setNonRootModalTab(tab);
+    setShowNonRootModal(true);
   }, []);
 
   // ----------------------------------------------------
@@ -1321,6 +1390,7 @@ export default function App() {
           onLanguageChange={setCurrentLang}
           onTogglePower={handleTogglePower}
           onOpenAssistantModal={() => setShowAssistantModal(true)}
+          onOpenNonRootStealth={handleOpenNonRootStealthModal}
           onOpenOrdersLog={() => setShowAdvancedTools(true)}
           onToggleFloatingOverlay={() => getNativeBridge()?.toggleFloatingOverlay?.()}
           isNativeAndroid={isRunningInAndroidApp()}
@@ -1337,6 +1407,7 @@ export default function App() {
           onOpenAccessibility={handleOpenAccessibilitySettings}
           isNotificationListenerEnabled={isNotificationListenerEnabled}
           onOpenNotificationListener={handleOpenNotificationListenerSettings}
+          nativeAutomationStatus={nativeAutomationStatus}
         />
 
         {/* Collapsible toggle for Advanced Tools & Live Orders Radar */}
@@ -1365,6 +1436,7 @@ export default function App() {
               status={status}
               onTogglePower={handleTogglePower}
               onUpdateSettings={handleUpdateSettings}
+              onOpenNonRootStealth={handleOpenNonRootStealthModal}
             />
 
             {/* 3. Main Controls: Master Start/Stop & Dual Distance Thresholds */}
@@ -1434,9 +1506,29 @@ export default function App() {
                 setShowAssistantModal(false);
                 handleEmergencyTermination('user_logout', currentLang === 'ar' ? 'تم تسجيل الخروج بنجاح' : 'Logged out successfully');
               }}
+              onOpenNonRootStealth={(tab) => {
+                setShowAssistantModal(false);
+                handleOpenNonRootStealthModal(tab);
+              }}
             />
           </div>
         </div>
+      )}
+
+      {showNonRootModal && (
+        <NonRootStealthModal
+          settings={settings}
+          nativeStatus={nativeAutomationStatus}
+          isNativeAndroid={isRunningInAndroidApp()}
+          lang={currentLang}
+          initialTab={nonRootModalTab}
+          onClose={() => setShowNonRootModal(false)}
+          onUpdateSettings={handleUpdateSettings}
+          onOpenAccessibility={handleOpenAccessibilitySettings}
+          onOpenNotificationListener={handleOpenNotificationListenerSettings}
+          onRequestShizuku={handleRequestShizukuPermission}
+          onOpenShizukuSettings={handleOpenShizukuSettings}
+        />
       )}
 
       {/* Persistent Night-Mode Driver Footer */}

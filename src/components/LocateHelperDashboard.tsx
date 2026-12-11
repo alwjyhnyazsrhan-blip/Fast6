@@ -3,6 +3,8 @@ import { Play, Square, Key, Calendar, Clock, ChevronDown, ChevronUp, Radio } fro
 import { LocateGoSettings, LocateGoStatus } from '../types';
 import { Language, translations } from '../utils/i18n';
 
+import { NativeAutomationStatus } from '../utils/nativeBridge';
+
 interface LocateHelperDashboardProps {
   status: LocateGoStatus;
   settings?: LocateGoSettings;
@@ -10,6 +12,7 @@ interface LocateHelperDashboardProps {
   onLanguageChange: (lang: Language) => void;
   onTogglePower: () => void;
   onOpenAssistantModal: () => void;
+  onOpenNonRootStealth?: (tab?: 'methods' | 'stealth') => void;
   onOpenOrdersLog?: () => void;
   onToggleFloatingOverlay?: () => void;
   isNativeAndroid?: boolean;
@@ -24,6 +27,7 @@ interface LocateHelperDashboardProps {
   onOpenAccessibility?: () => void;
   isNotificationListenerEnabled?: boolean;
   onOpenNotificationListener?: () => void;
+  nativeAutomationStatus?: NativeAutomationStatus;
 }
 
 function getExpiryTimestamp(expiryIso?: string, expiryDate?: string, remainingHours?: number | null): number {
@@ -54,6 +58,7 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
   onLanguageChange,
   onTogglePower,
   onOpenAssistantModal,
+  onOpenNonRootStealth,
   onOpenOrdersLog,
   onToggleFloatingOverlay,
   isNativeAndroid = false,
@@ -68,6 +73,7 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
   onOpenAccessibility,
   isNotificationListenerEnabled = true,
   onOpenNotificationListener,
+  nativeAutomationStatus,
 }) => {
   const t = translations[lang];
   const [showToast, setShowToast] = useState<{ message: string; isWarning?: boolean } | null>(null);
@@ -312,8 +318,25 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
                   🧪 وضع الاختبار (بدون نقر)
                 </span>
               )}
-              <span className="px-2 py-0.5 rounded-lg font-bold text-[10px] bg-emerald-950/60 text-emerald-300 border border-emerald-500/30">
-                🛡️ قناع الإخفاء: نشط
+              <span className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
+                (settings.accessibilityMaskEnabled ?? true)
+                  ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/30'
+                  : 'bg-slate-800/80 text-slate-400 border-slate-700'
+              }`}>
+                {(settings.accessibilityMaskEnabled ?? true) ? '🛡️ قناع الإخفاء: نشط' : '🛡️ القناع: متوقف'}
+              </span>
+              <span className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
+                settings.shizukuEnabled
+                  ? nativeAutomationStatus?.isShizukuAuthorized
+                    ? 'bg-cyan-950/70 text-cyan-300 border-cyan-400/50'
+                    : 'bg-amber-950/70 text-amber-300 border-amber-500/40'
+                  : 'bg-slate-800/80 text-slate-400 border-slate-700'
+              }`}>
+                {settings.shizukuEnabled
+                  ? nativeAutomationStatus?.isShizukuAuthorized
+                    ? '⚡ Shizuku ADB: متصل'
+                    : '⚡ Shizuku: مفعّل'
+                  : '⚡ Shizuku: جاهز'}
               </span>
               <span className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
                 isNotificationListenerEnabled && (settings.notificationAssistEnabled ?? true)
@@ -338,6 +361,24 @@ export const LocateHelperDashboard: React.FC<LocateHelperDashboardProps> = ({
               >
                 ⚙️ القواعد والمسافات
               </button>
+              {onOpenNonRootStealth && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onOpenNonRootStealth('methods')}
+                    className="px-3 py-1 rounded-xl bg-cyan-950/80 hover:bg-cyan-900/80 border border-cyan-500/50 text-cyan-200 text-[11px] font-bold cursor-pointer"
+                  >
+                    ⚡ طرق التشغيل بدون روت (Shizuku)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenNonRootStealth('stealth')}
+                    className="px-3 py-1 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/70 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold cursor-pointer"
+                  >
+                    🛡️ إعدادات إخفاء الأتمتة
+                  </button>
+                </>
+              )}
               {isNativeAndroid && onToggleFloatingOverlay && (
                 <button
                   type="button"
