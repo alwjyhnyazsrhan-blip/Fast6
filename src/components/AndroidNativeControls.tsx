@@ -12,9 +12,7 @@ import {
   Radio,
   RefreshCw,
   Target,
-  Zap,
-  Bell,
-  Cpu
+  Zap
 } from 'lucide-react';
 import { getNativeBridge, isRunningInAndroidApp } from '../utils/nativeBridge';
 import { LocateGoSettings, LocateGoStatus } from '../types';
@@ -24,7 +22,6 @@ interface AndroidNativeControlsProps {
   status: LocateGoStatus;
   onTogglePower: () => void;
   onUpdateSettings: (newSettings: Partial<LocateGoSettings>) => void;
-  onOpenNonRootStealth?: (tab?: 'methods' | 'stealth') => void;
 }
 
 const TARGET_PACKAGES_INFO = [
@@ -41,7 +38,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
   status,
   onTogglePower,
   onUpdateSettings,
-  onOpenNonRootStealth,
 }) => {
   const isAndroid = isRunningInAndroidApp();
   const [nativeStatus, setNativeStatus] = useState<{
@@ -49,11 +45,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     hasOverlayPermission?: boolean;
     isOverlayShowing?: boolean;
     isAccessibilityEnabled?: boolean;
-    isNotificationListenerEnabled?: boolean;
-    isShizukuRunning?: boolean;
-    isShizukuAuthorized?: boolean;
-    isRootAvailable?: boolean;
-    activeInputEngine?: string;
     currentLatitude?: number | null;
     currentLongitude?: number | null;
     isNativeApp?: boolean;
@@ -67,9 +58,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
         const res = JSON.parse(bridge.getAndroidStatusJson());
         if (typeof bridge.isAccessibilityEnabled === 'function') {
           res.isAccessibilityEnabled = bridge.isAccessibilityEnabled();
-        }
-        if (typeof bridge.isNotificationListenerEnabled === 'function') {
-          res.isNotificationListenerEnabled = bridge.isNotificationListenerEnabled();
         }
         setNativeStatus(res);
       } catch {
@@ -112,15 +100,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     }
   };
 
-  const handleOpenNotificationListener = () => {
-    const bridge = getNativeBridge();
-    if (bridge && typeof bridge.openNotificationListenerSettings === 'function') {
-      bridge.openNotificationListenerSettings();
-    } else {
-      alert('متاح فقط عند تشغيل التطبيق داخل بيئة أندرويد (Single App)');
-    }
-  };
-
   return (
     <div className="bg-gradient-to-br from-[#0e1626] to-[#0a0f1d] border border-cyan-500/30 rounded-2xl p-5 shadow-xl relative overflow-hidden">
       {/* Glow highlight */}
@@ -152,31 +131,19 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {onOpenNonRootStealth && (
-            <button
-              type="button"
-              onClick={() => onOpenNonRootStealth('methods')}
-              className="flex items-center gap-1.5 text-xs text-emerald-300 hover:text-emerald-200 bg-emerald-950/50 border border-emerald-500/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>Shizuku والروت وقناع الإخفاء</span>
-            </button>
-          )}
-          {isAndroid && (
-            <button
-              onClick={refreshNativeState}
-              className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>تحديث حالة النظام</span>
-            </button>
-          )}
-        </div>
+        {isAndroid && (
+          <button
+            onClick={refreshNativeState}
+            className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>تحديث حالة النظام</span>
+          </button>
+        )}
       </div>
 
       {/* Quick Action Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
         {/* Button 1: Accessibility Service */}
         <button
           onClick={handleOpenAccessibility}
@@ -200,46 +167,15 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
               {nativeStatus.isAccessibilityEnabled ? 'الخدمة مفعلة ✅' : 'يلزم التفعيل ⚡'}
             </span>
           </div>
-          <span className="text-sm font-semibold text-white mb-0.5">خدمة إمكانية الوصول + 🛡️ قناع الإخفاء</span>
+          <span className="text-sm font-semibold text-white mb-0.5">خدمة إمكانية الوصول (قراءة الشاشة)</span>
           <span className="text-[11px] text-slate-400 leading-relaxed">
             {nativeStatus.isAccessibilityEnabled
-              ? 'الخدمة نشطة وقناع إخفاء البصمة مفعّل لقراءة الطلبات والسحب.'
+              ? 'الخدمة نشطة وتعمل الآن، قادرة على قراءة الطلبات والسحب التلقائي.'
               : 'اضغط لفتح إعدادات الهاتف وتفعيل Locate Go للسماح بالسحب التلقائي.'}
           </span>
         </button>
 
-        {/* Button 2: Smart Notification Listener */}
-        <button
-          onClick={handleOpenNotificationListener}
-          className={`flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border transition-all cursor-pointer group ${
-            nativeStatus.isNotificationListenerEnabled
-              ? 'border-cyan-500/40 hover:bg-slate-800/60'
-              : 'border-cyan-500/30 hover:border-cyan-400 bg-cyan-950/15 hover:bg-cyan-950/30'
-          }`}
-        >
-          <div className="flex items-center justify-between w-full mb-2">
-            <div className={`p-2 rounded-lg transition-transform group-hover:scale-105 ${
-              nativeStatus.isNotificationListenerEnabled ? 'bg-cyan-500/10 text-cyan-400' : 'bg-amber-500/10 text-amber-400'
-            }`}>
-              <Bell className="w-4 h-4" />
-            </div>
-            <span className={`text-[11px] px-2 py-0.5 rounded-md border ${
-              nativeStatus.isNotificationListenerEnabled
-                ? 'text-cyan-300 bg-cyan-950/60 border-cyan-500/30'
-                : 'text-amber-300 bg-amber-950/60 border-amber-500/40'
-            }`}>
-              {nativeStatus.isNotificationListenerEnabled ? 'مفعّل ✅' : 'يلزم الإذن ⚡'}
-            </span>
-          </div>
-          <span className="text-sm font-semibold text-white mb-0.5">مستمع الإشعارات الذكي (بدون روت)</span>
-          <span className="text-[11px] text-slate-400 leading-relaxed">
-            {nativeStatus.isNotificationListenerEnabled
-              ? 'يلتقط إشعارات الطلبات فور وصولها لتسريع الفحص مع بقاء شروط المسافة.'
-              : 'اضغط لمنح إذن قراءة الإشعارات لتسريع التقاط الطلبات بدون Shizuku.'}
-          </span>
-        </button>
-
-        {/* Button 3: Floating Overlay Pill */}
+        {/* Button 2: Floating Overlay Pill */}
         <button
           onClick={handleToggleOverlay}
           className="flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 hover:bg-slate-800/60 transition-all cursor-pointer group"
@@ -262,7 +198,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </span>
         </button>
 
-        {/* Button 4: Battery Optimization */}
+        {/* Button 3: Battery Optimization */}
         <button
           onClick={handleBatteryOptimization}
           className="flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-amber-500/40 hover:bg-slate-800/60 transition-all cursor-pointer group"
@@ -336,10 +272,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           <span>القبول التلقائي: <strong className={settings.autoAccept ? 'text-emerald-400' : 'text-slate-400'}>{settings.autoAccept ? 'مفعل' : 'معطل'}</strong></span>
           <span>•</span>
           <span>الرفض التلقائي: <strong className={settings.autoReject ? 'text-rose-400' : 'text-slate-400'}>{settings.autoReject ? 'مفعل' : 'معطل'}</strong></span>
-          <span>•</span>
-          <span>قناع الإخفاء: <strong className={(settings.accessibilityMaskEnabled ?? true) ? 'text-emerald-400' : 'text-slate-400'}>{(settings.accessibilityMaskEnabled ?? true) ? 'نشط 🛡️' : 'متوقف'}</strong></span>
-          <span>•</span>
-          <span>Shizuku ADB: <strong className={settings.shizukuEnabled ? 'text-cyan-300' : 'text-slate-400'}>{settings.shizukuEnabled ? (nativeStatus.isShizukuAuthorized ? 'متصل ⚡' : 'مفعل') : 'احتياطي'}</strong></span>
           {settings.testMode && (
             <>
               <span>•</span>

@@ -49,10 +49,6 @@ export interface LocateGoSettings {
   tapIntervalMs?: number;
   enableCustomInterval?: boolean;
   orderCardLanguage?: 'ar' | 'en';
-  notificationAssistEnabled?: boolean;
-  accessibilityMaskEnabled?: boolean;
-  shizukuEnabled?: boolean;
-  rootModeEnabled?: boolean;
 }
 
 export interface DriverLocation {

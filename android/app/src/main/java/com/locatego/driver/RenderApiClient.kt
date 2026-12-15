@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.content.Context
 import android.provider.Settings
@@ -20,8 +20,11 @@ import java.util.concurrent.TimeUnit
  */
 class RenderApiClient(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
 
+    /**
+     * معرف الجهاز الفريد (Device ID) لعزل بيانات وسجلات ومراقبة المندوب في قاعدة البيانات
+     */
     val deviceId: String
         get() {
             var id = prefs.getString("device_id", null)
@@ -42,7 +45,7 @@ class RenderApiClient(private val context: Context) {
         }
 
     var baseUrl: String
-        get() = prefs.getString("render_url", S.pRenderDefault) ?: S.pRenderDefault
+        get() = prefs.getString("render_url", "https://fast-34v4.onrender.com") ?: "https://fast-34v4.onrender.com"
         set(value) {
             // إزالة أي مسافات أو أحرف اتجاه خفية (RTL/LTR marks) قد تدرجها لوحة المفاتيح العربية
             var clean = value.trim()
@@ -110,11 +113,12 @@ class RenderApiClient(private val context: Context) {
                     .get()
                     .header("Connection", "Keep-Alive")
                     .header("Accept", "application/json")
-                    .header("User-Agent", "TextDisplay-Android/1.0")
+                    .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
                     .header("X-Device-Id", deviceId)
                     .header("X-Timestamp", timestamp.toString())
                     .header("X-Nonce", nonce)
                     .header("X-Signature", signature)
+                    .header("X-Client-Shield", "R8-OBFUSCATED-V1")
                     .build()
 
                 val start = System.currentTimeMillis()
@@ -206,11 +210,12 @@ class RenderApiClient(private val context: Context) {
                 .url("$url/api/orders/evaluate")
                 .post(body)
                 .header("Connection", "Keep-Alive")
-                .header("User-Agent", "TextDisplay-Android/1.0")
+                .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
                 .header("X-Device-Id", deviceId)
                 .header("X-Timestamp", timestamp.toString())
                 .header("X-Nonce", nonce)
                 .header("X-Signature", signature)
+                .header("X-Client-Shield", "R8-OBFUSCATED-V1")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
@@ -234,7 +239,7 @@ class RenderApiClient(private val context: Context) {
                 )
             }
         } catch (e: Exception) {
-            Log.e("SyncClient", "Evaluation error: ${e.message}")
+            Log.e("RenderApiClient", "Evaluation error: ${e.message}")
             Result.failure(e)
         }
     }
@@ -263,21 +268,22 @@ class RenderApiClient(private val context: Context) {
                 .url("$url/api/location")
                 .post(body)
                 .header("Connection", "Keep-Alive")
-                .header("User-Agent", "TextDisplay-Android/1.0")
+                .header("User-Agent", "LocateGo-Android/1.0 (Secured)")
                 .header("X-Device-Id", deviceId)
                 .header("X-Timestamp", timestamp.toString())
                 .header("X-Nonce", nonce)
                 .header("X-Signature", signature)
+                .header("X-Client-Shield", "R8-OBFUSCATED-V1")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.w("SyncClient", "Update location returned HTTP ${response.code}")
+                    Log.w("RenderApiClient", "Update location returned HTTP ${response.code}")
                 }
                 response.isSuccessful
             }
         } catch (e: Exception) {
-            Log.e("SyncClient", "Failed to update driver location: ${e.message}")
+            Log.e("RenderApiClient", "Failed to update driver location: ${e.message}")
             false
         }
     }

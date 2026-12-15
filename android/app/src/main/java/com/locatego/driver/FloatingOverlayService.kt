@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.annotation.SuppressLint
 import android.app.Service
@@ -25,7 +25,14 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
 
-class QuickControlService : Service() {
+/**
+ * FloatingOverlayService
+ * نافذة عائمة تفاعلية خفيفة فوق تطبيقات التوصيل:
+ * - زر عائم مصغر يوضح الحالة والمسافات ويمكن سحبه في أي مكان.
+ * - عند الضغط عليه يفتح لوحة التحكم السريعة مباشرة فوق Locate Go (بدء/إيقاف المراقبة، القبول التلقائي،
+ *   الرفض التلقائي، وضع الاختبار، تفعيل قاعدة المسافة، وتعديل مسافة المطعم والعميل لحظياً).
+ */
+class FloatingOverlayService : Service() {
 
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
@@ -40,11 +47,7 @@ class QuickControlService : Service() {
     private var autoAcceptSwitch: Switch? = null
     private var autoRejectSwitch: Switch? = null
     private var testModeSwitch: Switch? = null
-    private var notifAssistSwitch: Switch? = null
-    private var accessibilityMaskSwitch: Switch? = null
-    private var shizukuSwitch: Switch? = null
     private var distanceRuleSwitch: Switch? = null
-    private var notifPermissionBtn: Button? = null
     private var pickupInput: EditText? = null
     private var deliveryInput: EditText? = null
 
@@ -52,7 +55,7 @@ class QuickControlService : Service() {
     private var isRefreshingUi = false
 
     companion object {
-        const val ACTION_STATE_CHANGED = "com.noor.textdisplay.STATE_CHANGED"
+        const val ACTION_STATE_CHANGED = "com.locatego.driver.STATE_CHANGED"
         var isOverlayShowing = false
             private set
     }
@@ -65,7 +68,7 @@ class QuickControlService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("is_vip_licensed", false) || !Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -84,15 +87,12 @@ class QuickControlService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             layoutType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(12)
             y = dp(90)
-            title = "DisplayPanel"
         }
         layoutParams = params
 
@@ -194,7 +194,7 @@ class QuickControlService : Service() {
             setPadding(0, 0, 0, dp(8))
         }
         val badgeTv = TextView(this).apply {
-            text = "T"
+            text = "L"
             gravity = Gravity.CENTER
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
@@ -206,7 +206,7 @@ class QuickControlService : Service() {
             }
         }
         val titleTv = TextView(this).apply {
-            text = "التحكم السريع"
+            text = "تحكم لوكيت السريع"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -243,19 +243,11 @@ class QuickControlService : Service() {
                 val cur = prefs.getBoolean("helper_active", false)
                 val next = !cur
                 if (next && !prefs.getBoolean("is_vip_licensed", false)) {
-                    Toast.makeText(this@QuickControlService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@FloatingOverlayService, "يرجى تفعيل كود VIP أولاً", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                val editor = prefs.edit().putBoolean("helper_active", next)
-                if (next &&
-                    !prefs.getBoolean("auto_accept", true) &&
-                    !prefs.getBoolean("auto_reject", false) &&
-                    !prefs.getBoolean("test_mode", false)
-                ) {
-                    editor.putBoolean("auto_accept", true)
-                }
-                editor.apply()
-                DisplayClarityService.syncFromPreferences(this@QuickControlService)
+                prefs.edit().putBoolean("helper_active", next).apply()
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
                 syncMonitoringService(next)
                 notifyStateChanged()
                 refreshUiFromPrefs()
@@ -316,7 +308,7 @@ class QuickControlService : Service() {
 
         val (acceptRow, acceptSw) = makeSwitchRow("القبول التلقائي", "قبول الطلب عند استيفاء الشروط") { checked ->
             prefs.edit().putBoolean("auto_accept", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
             refreshPillDisplay()
         }
@@ -324,7 +316,7 @@ class QuickControlService : Service() {
 
         val (rejectRow, rejectSw) = makeSwitchRow("الرفض التلقائي", "الضغط على رفض عند تجاوز الحد") { checked ->
             prefs.edit().putBoolean("auto_reject", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
             refreshPillDisplay()
         }
@@ -332,67 +324,16 @@ class QuickControlService : Service() {
 
         val (testRow, testSw) = makeSwitchRow("وضع الاختبار", "عرض القرار بالسجل فقط بدون نقر") { checked ->
             prefs.edit().putBoolean("test_mode", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
             refreshPillDisplay()
         }
         testModeSwitch = testSw
 
-        val (notifRow, notifSw) = makeSwitchRow("التقاط الإشعارات الذكي", "رصد فوري فور وصول إشعار الطلب") { checked ->
-            prefs.edit().putBoolean("notification_assist_enabled", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
-            notifyStateChanged()
-        }
-        notifAssistSwitch = notifSw
-
-        val (maskRow, maskSw) = makeSwitchRow("قناع إخفاء الأتمتة 🛡️", "تخفيف بصمة خدمات الوصول عن التطبيقات") { checked ->
-            prefs.edit().putBoolean("accessibility_mask_enabled", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
-            notifyStateChanged()
-        }
-        accessibilityMaskSwitch = maskSw
-
-        val (shizukuRow, shizukuSw) = makeSwitchRow("محرك Shizuku (بدون روت) ⚡", "سحب ونقر على مستوى النظام عبر ADB") { checked ->
-            prefs.edit().putBoolean("shizuku_enabled", checked).apply()
-            if (checked) {
-                ShellInputController.requestPermission(this)
-            }
-            DisplayClarityService.syncFromPreferences(this)
-            notifyStateChanged()
-        }
-        shizukuSwitch = shizukuSw
-
         autoCard.addView(acceptRow)
         autoCard.addView(rejectRow)
         autoCard.addView(testRow)
-        autoCard.addView(notifRow)
-        autoCard.addView(maskRow)
-        autoCard.addView(shizukuRow)
         panel.addView(autoCard)
-
-        val nPermBtn = Button(this).apply {
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(34)
-            ).apply { bottomMargin = dp(8) }
-            setOnClickListener {
-                try {
-                    val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    startActivity(intent)
-                    Toast.makeText(this@QuickControlService, "يرجى تفعيل السماح للإشعارات لـ (تحسين وضوح النص)", Toast.LENGTH_LONG).show()
-                    toggleExpanded(false)
-                } catch (_: Exception) {
-                    Toast.makeText(this@QuickControlService, "افتح إعدادات الهاتف > وصول الإشعارات", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        notifPermissionBtn = nPermBtn
-        panel.addView(nPermBtn)
 
         // Distance Rule Card
         val distCard = LinearLayout(this).apply {
@@ -410,7 +351,7 @@ class QuickControlService : Service() {
 
         val (distRow, distSw) = makeSwitchRow("تفعيل قاعدة المسافة", "اشتراط مسافة المطعم والعميل معاً") { checked ->
             prefs.edit().putBoolean("distance_rule_enabled", checked).apply()
-            DisplayClarityService.syncFromPreferences(this)
+            LocateGoAccessibilityService.syncFromPreferences(this)
             notifyStateChanged()
         }
         distanceRuleSwitch = distSw
@@ -519,9 +460,9 @@ class QuickControlService : Service() {
                     .putFloat("max_pickup_distance_km", pKm)
                     .putFloat("max_distance_km", dKm)
                     .commit()
-                DisplayClarityService.syncFromPreferences(this@QuickControlService)
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
                 notifyStateChanged()
-                Toast.makeText(this@QuickControlService, "تم حفظ الإعدادات بنجاح", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@FloatingOverlayService, "تم حفظ الإعدادات بنجاح", Toast.LENGTH_SHORT).show()
                 toggleExpanded(false)
             }
         }
@@ -541,17 +482,13 @@ class QuickControlService : Service() {
                     .putBoolean("auto_reject", false)
                     .putBoolean("test_mode", false)
                     .putBoolean("distance_rule_enabled", true)
-                    .putBoolean("notification_assist_enabled", true)
-                    .putBoolean("accessibility_mask_enabled", true)
-                    .putBoolean("shizuku_enabled", false)
-                    .putBoolean("root_mode_enabled", false)
                     .putFloat("max_pickup_distance_km", 1.5f)
                     .putFloat("max_distance_km", 3.0f)
                     .commit()
-                DisplayClarityService.syncFromPreferences(this@QuickControlService)
+                LocateGoAccessibilityService.syncFromPreferences(this@FloatingOverlayService)
                 refreshUiFromPrefs()
                 notifyStateChanged()
-                Toast.makeText(this@QuickControlService, "تمت إعادة الضبط الافتراضي", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@FloatingOverlayService, "تمت إعادة الضبط الافتراضي", Toast.LENGTH_SHORT).show()
             }
         }
         footerRow.addView(saveBtn)
@@ -604,16 +541,11 @@ class QuickControlService : Service() {
     }
 
     private fun refreshUiFromPrefs(updateInputs: Boolean = true) {
-        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
         val autoAccept = prefs.getBoolean("auto_accept", true)
         val autoReject = prefs.getBoolean("auto_reject", false)
         val testMode = prefs.getBoolean("test_mode", false)
-        val notifAssist = prefs.getBoolean("notification_assist_enabled", true)
-        val maskEnabled = prefs.getBoolean("accessibility_mask_enabled", true)
-        val shizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
-        val shizukuAuth = ShellInputController.isShizukuAuthorized()
-        val notifGranted = OrderNotificationListenerService.isPermissionGranted(this)
         val distanceEnabled = prefs.getBoolean("distance_rule_enabled", true)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
         val deliveryKm = prefs.getFloat("max_distance_km", 3.0f)
@@ -629,27 +561,9 @@ class QuickControlService : Service() {
                 setTextColor(Color.parseColor(if (helperActive) "#FFFFFF" else "#020617"))
             }
 
-            notifPermissionBtn?.apply {
-                val shizukuTag = if (shizukuEnabled && shizukuAuth) " • ⚡ Shizuku متصل" else ""
-                text = if (notifGranted) {
-                    "🔔 الإشعارات: مفعل ✅$shizukuTag"
-                } else {
-                    "🔔 تفعيل صلاحية الإشعارات الذكية ⚡"
-                }
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(if (notifGranted) "#064E3B" else "#451A03"))
-                    cornerRadius = dp(9).toFloat()
-                    setStroke(dp(1), Color.parseColor(if (notifGranted) "#10B981" else "#F59E0B"))
-                }
-                setTextColor(Color.parseColor(if (notifGranted) "#A7F3D0" else "#FDE68A"))
-            }
-
             autoAcceptSwitch?.isChecked = autoAccept
             autoRejectSwitch?.isChecked = autoReject
             testModeSwitch?.isChecked = testMode
-            notifAssistSwitch?.isChecked = notifAssist
-            accessibilityMaskSwitch?.isChecked = maskEnabled
-            shizukuSwitch?.isChecked = shizukuEnabled
             distanceRuleSwitch?.isChecked = distanceEnabled
             if (updateInputs) {
                 val pickupStr = String.format(java.util.Locale.US, "%.1f", pickupKm)
@@ -669,7 +583,7 @@ class QuickControlService : Service() {
     }
 
     private fun refreshPillDisplay() {
-        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
         val helperActive = prefs.getBoolean("helper_active", false)
         val testMode = prefs.getBoolean("test_mode", false)
         val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f)
@@ -693,8 +607,8 @@ class QuickControlService : Service() {
 
     private fun syncMonitoringService(active: Boolean) {
         try {
-            val intent = Intent(this, DisplaySyncService::class.java).apply {
-                action = if (active) DisplaySyncService.ACTION_START else DisplaySyncService.ACTION_STOP
+            val intent = Intent(this, LocationTrackingService::class.java).apply {
+                action = if (active) LocationTrackingService.ACTION_START else LocationTrackingService.ACTION_STOP
             }
             if (active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -714,7 +628,7 @@ class QuickControlService : Service() {
         super.onDestroy()
         prefsListener?.let {
             try {
-                getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+                getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                     .unregisterOnSharedPreferenceChangeListener(it)
             } catch (_: Exception) {}
         }
