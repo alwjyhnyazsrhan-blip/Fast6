@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.noor.textdisplay
 
 import android.content.Context
 import android.content.Intent
@@ -10,24 +10,15 @@ import android.webkit.JavascriptInterface
 import android.widget.Toast
 import org.json.JSONObject
 
-/**
- * LocateGoNativeBridge
- * جسر التواصل البرمجي التفاعلي ثنائي الاتجاه بين واجهة React/Web وميزات نظام أندرويد الأصيلة.
- * يمكن السائق من التحكم الكامل في إعدادات التطبيق، فحص الصلاحيات، تشغيل وإيقاف الخدمات،
- * واسترجاع الإعدادات وموقع الـ GPS وحالة الخدمة مباشرة من داخل واجهة الويب.
- */
-class LocateGoNativeBridge(private val activity: MainActivity) {
+class WebAppBridge(private val activity: MainActivity) {
 
     companion object {
         @Volatile
         var lastWebSettingsSaveElapsedMs: Long = 0L
     }
 
-    private val prefs = activity.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+    private val prefs = activity.getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
 
-    /**
-     * استرجاع الإعدادات الحالية من الذاكرة المحلية لأندرويد إلى واجهة الويب
-     */
     @JavascriptInterface
     fun getSettingsJson(): String {
         val json = JSONObject().apply {
@@ -45,7 +36,11 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("tapIntervalMs", prefs.getInt("tap_interval_ms", 10))
             put("enableCustomInterval", prefs.getBoolean("enable_custom_interval", false))
             put("orderCardLanguage", prefs.getString("order_card_language", "ar") ?: "ar")
-            put("renderUrl", prefs.getString("render_url", "https://fast-34v4.onrender.com"))
+            put("notificationAssistEnabled", prefs.getBoolean("notification_assist_enabled", true))
+            put("accessibilityMaskEnabled", prefs.getBoolean("accessibility_mask_enabled", true))
+            put("shizukuEnabled", prefs.getBoolean("shizuku_enabled", false))
+            put("rootModeEnabled", prefs.getBoolean("root_mode_enabled", false))
+            put("renderUrl", prefs.getString("render_url", S.pRenderDefault))
         }
         return json.toString()
     }
@@ -58,52 +53,68 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         return try {
             val json = JSONObject(settingsJsonStr)
             val editor = prefs.edit()
-            if (json.has("maxDistanceKm")) {
+            if (json.has("maxDistanceKm") && !json.isNull("maxDistanceKm")) {
                 editor.putFloat("max_distance_km", json.getDouble("maxDistanceKm").toFloat())
             }
-            if (json.has("maxPickupDistanceKm")) {
+            if (json.has("maxPickupDistanceKm") && !json.isNull("maxPickupDistanceKm")) {
                 editor.putFloat("max_pickup_distance_km", json.getDouble("maxPickupDistanceKm").toFloat())
             }
-            if (json.has("autoAccept")) {
+            if (json.has("autoAccept") && !json.isNull("autoAccept")) {
                 editor.putBoolean("auto_accept", json.getBoolean("autoAccept"))
             }
-            if (json.has("autoReject")) {
+            if (json.has("autoReject") && !json.isNull("autoReject")) {
                 editor.putBoolean("auto_reject", json.getBoolean("autoReject"))
             }
-            if (json.has("testMode")) {
+            if (json.has("testMode") && !json.isNull("testMode")) {
                 editor.putBoolean("test_mode", json.getBoolean("testMode"))
             }
-            if (json.has("distanceRuleEnabled")) {
+            if (json.has("distanceRuleEnabled") && !json.isNull("distanceRuleEnabled")) {
                 editor.putBoolean("distance_rule_enabled", json.getBoolean("distanceRuleEnabled"))
             }
-            if (json.has("soundAlerts")) {
+            if (json.has("soundAlerts") && !json.isNull("soundAlerts")) {
                 editor.putBoolean("sound_alerts", json.getBoolean("soundAlerts"))
             }
-            if (json.has("minPayoutSar")) {
+            if (json.has("minPayoutSar") && !json.isNull("minPayoutSar")) {
                 editor.putFloat("min_payout_sar", json.getDouble("minPayoutSar").toFloat())
             }
-            if (json.has("vibrationFeedback")) {
+            if (json.has("vibrationFeedback") && !json.isNull("vibrationFeedback")) {
                 editor.putBoolean("vibration_feedback", json.getBoolean("vibrationFeedback"))
             }
-            if (json.has("swipeSpeedMs")) {
+            if (json.has("swipeSpeedMs") && !json.isNull("swipeSpeedMs")) {
                 editor.putInt("swipe_speed_ms", json.getInt("swipeSpeedMs").coerceIn(25, 500))
             }
-            if (json.has("tapIntervalMs")) {
+            if (json.has("tapIntervalMs") && !json.isNull("tapIntervalMs")) {
                 editor.putInt("tap_interval_ms", json.getInt("tapIntervalMs").coerceIn(5, 1000))
             }
-            if (json.has("enableCustomInterval")) {
+            if (json.has("enableCustomInterval") && !json.isNull("enableCustomInterval")) {
                 editor.putBoolean("enable_custom_interval", json.getBoolean("enableCustomInterval"))
             }
-            if (json.has("orderCardLanguage")) {
+            if (json.has("orderCardLanguage") && !json.isNull("orderCardLanguage")) {
                 editor.putString("order_card_language", json.getString("orderCardLanguage"))
             }
-            if (json.has("renderUrl")) {
+            if (json.has("notificationAssistEnabled") && !json.isNull("notificationAssistEnabled")) {
+                editor.putBoolean("notification_assist_enabled", json.getBoolean("notificationAssistEnabled"))
+            }
+            if (json.has("accessibilityMaskEnabled") && !json.isNull("accessibilityMaskEnabled")) {
+                editor.putBoolean("accessibility_mask_enabled", json.getBoolean("accessibilityMaskEnabled"))
+            }
+            if (json.has("shizukuEnabled") && !json.isNull("shizukuEnabled")) {
+                val shizukuOn = json.getBoolean("shizukuEnabled")
+                editor.putBoolean("shizuku_enabled", shizukuOn)
+                if (shizukuOn) {
+                    ShellInputController.ensureBound(activity)
+                }
+            }
+            if (json.has("rootModeEnabled") && !json.isNull("rootModeEnabled")) {
+                editor.putBoolean("root_mode_enabled", json.getBoolean("rootModeEnabled"))
+            }
+            if (json.has("renderUrl") && !json.isNull("renderUrl")) {
                 val cleanUrl = json.getString("renderUrl").trim()
                 editor.putString("render_url", cleanUrl)
             }
             lastWebSettingsSaveElapsedMs = android.os.SystemClock.elapsedRealtime()
             editor.commit()
-            LocateGoAccessibilityService.syncFromPreferences(activity)
+            DisplayClarityService.syncFromPreferences(activity)
             true
         } catch (e: Exception) {
             e.printStackTrace()
@@ -136,7 +147,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun setVipLicensed(licensed: Boolean): Boolean {
         prefs.edit().putBoolean("is_vip_licensed", licensed).commit()
-        LocateGoAccessibilityService.syncFromPreferences(activity)
+        DisplayClarityService.syncFromPreferences(activity)
         if (!licensed) {
             activity.runOnUiThread {
                 activity.killAllBackgroundServicesAndNotifications()
@@ -166,11 +177,11 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     editor.putBoolean("auto_accept", true)
                 }
                 editor.commit()
-                LocateGoAccessibilityService.syncFromPreferences(activity)
+                DisplayClarityService.syncFromPreferences(activity)
                 activity.startLocationService()
-                if (Settings.canDrawOverlays(activity) && !FloatingOverlayService.isOverlayShowing) {
+                if (Settings.canDrawOverlays(activity) && !QuickControlService.isOverlayShowing) {
                     try {
-                        activity.startService(Intent(activity, FloatingOverlayService::class.java))
+                        activity.startService(Intent(activity, QuickControlService::class.java))
                     } catch (_: Exception) {}
                 }
                 Toast.makeText(activity, "⚡ تم بدء المراقبة النشطة بنجاح", Toast.LENGTH_SHORT).show()
@@ -179,7 +190,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     .putBoolean("helper_active", false)
                     .commit()
                 activity.stopLocationService()
-                LocateGoAccessibilityService.syncFromPreferences(activity)
+                DisplayClarityService.syncFromPreferences(activity)
                 Toast.makeText(activity, "🛑 تم إيقاف المراقبة مؤقتاً", Toast.LENGTH_SHORT).show()
             }
             activity.syncStateToWeb()
@@ -196,7 +207,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 .putBoolean("helper_active", false)
                 .commit()
             activity.killAllBackgroundServicesAndNotifications()
-            LocateGoAccessibilityService.syncFromPreferences(activity)
+            DisplayClarityService.syncFromPreferences(activity)
             Toast.makeText(activity, "🛑 تم إنهاء وقتل كافة الخدمات وإزالة الإشعارات فوراً", Toast.LENGTH_SHORT).show()
         }
         return true
@@ -215,6 +226,29 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         return activity.isAccessibilityServiceEnabled()
     }
 
+    @JavascriptInterface
+    fun isNotificationListenerEnabled(): Boolean {
+        return activity.isNotificationListenerEnabled()
+    }
+
+    @JavascriptInterface
+    fun requestShizukuPermission(): Boolean {
+        var result = false
+        activity.runOnUiThread {
+            result = ShellInputController.requestPermission(activity)
+            activity.syncStateToWeb()
+        }
+        return result
+    }
+
+    @JavascriptInterface
+    fun openShizukuSettings() {
+        activity.runOnUiThread {
+            ShellInputController.openShizukuOrAdbSettings(activity)
+            Toast.makeText(activity, "افتح Shizuku وفعّل (التصحيح اللاسلكي ADB) بدون روت ثم ارجع لمنح الصلاحية", Toast.LENGTH_LONG).show()
+        }
+    }
+
     /**
      * حالة الخدمات والصلاحيات بالأندرويد
      */
@@ -223,11 +257,24 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         val hasOverlay = Settings.canDrawOverlays(activity)
         val isLicensed = isVipLicensed()
         val helperActive = prefs.getBoolean("helper_active", prefs.getBoolean("auto_accept", false))
-        val isTrackingRunning = isLicensed && (LocationTrackingService.isServiceRunning || helperActive)
-        val isOverlayShowing = FloatingOverlayService.isOverlayShowing && isLicensed
+        val isTrackingRunning = isLicensed && (DisplaySyncService.isServiceRunning || helperActive)
+        val isOverlayShowing = QuickControlService.isOverlayShowing && isLicensed
         val isAccessibility = activity.isAccessibilityServiceEnabled()
-        val lat = LocationTrackingService.currentLatitude
-        val lng = LocationTrackingService.currentLongitude
+        val isNotificationListener = activity.isNotificationListenerEnabled()
+        val shizukuInstalled = ShellInputController.isShizukuInstalled(activity)
+        val shizukuRunning = ShellInputController.isShizukuRunning()
+        val shizukuAuthorized = ShellInputController.isShizukuAuthorized()
+        val shizukuReady = ShellInputController.isShizukuReady()
+        val rootAvailable = ShellInputController.isRootBinaryPresent()
+        val shizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
+        val rootEnabled = prefs.getBoolean("root_mode_enabled", false)
+        val activeInputEngine = when {
+            shizukuEnabled && shizukuAuthorized -> "shizuku"
+            rootEnabled && rootAvailable -> "root"
+            else -> "accessibility"
+        }
+        val lat = DisplaySyncService.currentLatitude
+        val lng = DisplaySyncService.currentLongitude
 
         val json = JSONObject().apply {
             put("isVipLicensed", isLicensed)
@@ -235,6 +282,13 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("hasOverlayPermission", hasOverlay)
             put("isOverlayShowing", isOverlayShowing)
             put("isAccessibilityEnabled", isAccessibility)
+            put("isNotificationListenerEnabled", isNotificationListener)
+            put("isShizukuInstalled", shizukuInstalled)
+            put("isShizukuRunning", shizukuRunning)
+            put("isShizukuAuthorized", shizukuAuthorized)
+            put("isShizukuReady", shizukuReady)
+            put("isRootAvailable", rootAvailable)
+            put("activeInputEngine", activeInputEngine)
             put("currentLatitude", lat ?: JSONObject.NULL)
             put("currentLongitude", lng ?: JSONObject.NULL)
             put("isNativeApp", true)
@@ -254,7 +308,7 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 activity.startActivity(intent)
-                Toast.makeText(activity, "يرجى تفعيل Locate Go من الخدمات المثبتة (وعند ظهور 'إعداد مقيد' اسمح به من معلومات التطبيق)", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "يرجى تفعيل (تحسين وضوح النص) من الخدمات المثبتة (وعند ظهور 'إعداد مقيد' اسمح به من معلومات التطبيق)", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 try {
                     val fallback = Intent(Settings.ACTION_SETTINGS).apply {
@@ -263,6 +317,31 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                     activity.startActivity(fallback)
                 } catch (_: Exception) {
                     Toast.makeText(activity, "تعذر فتح إعدادات إمكانية الوصول: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * فتح إعدادات الوصول للإشعارات في الهاتف لتفعيل مستمع الإشعارات الذكي
+     */
+    @JavascriptInterface
+    fun openNotificationListenerSettings() {
+        activity.runOnUiThread {
+            try {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(intent)
+                Toast.makeText(activity, "يرجى تفعيل السماح للإشعارات لـ (تحسين وضوح النص / عارض النصوص)", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    activity.startActivity(fallback)
+                } catch (_: Exception) {
+                    Toast.makeText(activity, "تعذر فتح إعدادات الإشعارات: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -279,12 +358,12 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 return@runOnUiThread
             }
             if (Settings.canDrawOverlays(activity)) {
-                if (FloatingOverlayService.isOverlayShowing) {
-                    val intent = Intent(activity, FloatingOverlayService::class.java)
+                if (QuickControlService.isOverlayShowing) {
+                    val intent = Intent(activity, QuickControlService::class.java)
                     activity.stopService(intent)
                     Toast.makeText(activity, "تم إغلاق النافذة العائمة", Toast.LENGTH_SHORT).show()
                 } else {
-                    val intent = Intent(activity, FloatingOverlayService::class.java)
+                    val intent = Intent(activity, QuickControlService::class.java)
                     activity.startService(intent)
                     Toast.makeText(activity, "تم تفعيل النافذة العائمة بنجاح", Toast.LENGTH_SHORT).show()
                 }

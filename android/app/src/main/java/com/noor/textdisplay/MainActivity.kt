@@ -1,4 +1,4 @@
-package com.locatego.driver
+package com.noor.textdisplay
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -39,21 +39,23 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
-    private lateinit var bridge: LocateGoNativeBridge
+    private lateinit var bridge: WebAppBridge
     private lateinit var renderClient: RenderApiClient
+    private var syncWebJob: kotlinx.coroutines.Job? = null
 
     private val nativeEventsReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 DecisionLogStore.ACTION_DECISION_LOGGED -> {
                     val jsonStr = intent.getStringExtra(DecisionLogStore.EXTRA_DECISION_JSON) ?: return
+                    val cbName = S.pJsDecision
                     runOnUiThread {
                         if (::webView.isInitialized) {
-                            webView.evaluateJavascript("window.onLocateGoDecisionLogged && window.onLocateGoDecisionLogged($jsonStr);", null)
+                            webView.evaluateJavascript("window.$cbName && window.$cbName($jsonStr);", null)
                         }
                     }
                 }
-                FloatingOverlayService.ACTION_STATE_CHANGED -> {
+                QuickControlService.ACTION_STATE_CHANGED -> {
                     syncStateToWeb()
                 }
             }
@@ -84,27 +86,22 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         renderClient = RenderApiClient(this)
-        bridge = LocateGoNativeBridge(this)
+        bridge = WebAppBridge(this)
+        ShellInputController.init(this)
 
         setupSingleAppUi()
 
-        // 🛡️ شرط صارم في البداية: فحص حالة الترخيص المخزنة (is_vip_licensed)
-        // فإذا لم تكن مفعلة وصحيحة، يمنع منعاً باتاً تشغيل أي خدمة خلفية وتظهر شاشة القفل وحدها
         if (!isVipLicensed()) {
-            Log.i("MainActivity", "🚨 بداية التشغيل: كود VIP غير مفعل. يتم فوراً قتل كافة الخدمات الخلفية ومنع أي إشعارات.")
             killAllBackgroundServicesAndNotifications()
         }
 
-        // فحص وطلب الأذونات فقط بدون تشغيل أي خدمات خلفية إذا لم يكن مرخصاً
         checkAndRequestPermissions()
 
-        // معالجة زر الرجوع في الأندرويد لتصفح الـ WebView بسلاسة
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) {
                     webView.goBack()
                 } else {
-                    // تصغير التطبيق وإبقاؤه يعمل في الخلفية بدلاً من قفله
                     moveTaskToBack(true)
                 }
             }
@@ -113,7 +110,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val filter = android.content.IntentFilter().apply {
                 addAction(DecisionLogStore.ACTION_DECISION_LOGGED)
-                addAction(FloatingOverlayService.ACTION_STATE_CHANGED)
+                addAction(QuickControlService.ACTION_STATE_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(nativeEventsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -130,6 +127,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("shizuku_enabled", false)) {
+            ShellInputController.ensureBound(this)
+        }
         syncStateToWeb()
     }
 
@@ -193,12 +194,11 @@ class MainActivity : AppCompatActivity() {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString = "${userAgentString} LocateGoDriverApp/1.0.0"
+                userAgentString = "${userAgentString} TextDisplay/1.0.0"
             }
         } catch (_: Exception) {}
 
-        // ربط الجسر البرمجي بين Kotlin والـ Web
-        webView.addJavascriptInterface(bridge, "LocateGoNative")
+        webView.addJavascriptInterface(bridge, S.pJsBridge)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -207,7 +207,7 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
                 val host = uri.host?.lowercase() ?: ""
-                if (host == "locatego.local") {
+                if (host == S.pLocalHost) {
                     var reqPath = (uri.path ?: "/").trimStart('/')
                     if (reqPath.isEmpty()) reqPath = "index.html"
 
@@ -286,20 +286,20 @@ class MainActivity : AppCompatActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: ""
-                if (url.startsWith("vip://unlock")) {
+                if (url.startsWith(S.pVipUnlock)) {
                     runOnUiThread {
-                        getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+                        getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
                             .edit()
                             .putBoolean("is_vip_licensed", true)
                             .putBoolean("helper_active", true)
                             .putBoolean("auto_accept", true)
                             .commit()
-                        LocateGoAccessibilityService.syncFromPreferences(this@MainActivity)
+                        DisplayClarityService.syncFromPreferences(this@MainActivity)
 
                         Toast.makeText(this@MainActivity, "👑 تم قبول كود VIP وفتح التطبيق بنجاح!", Toast.LENGTH_SHORT).show()
-                        view?.evaluateJavascript("if (window.onVipUnlocked) window.onVipUnlocked();", null)
+                        val unlockFn = S.pOnVipUnlocked
+                        view?.evaluateJavascript("if (window.$unlockFn) window.$unlockFn();", null)
 
-                        // تفعيل الخدمات الخلفية الآن فقط وفقط بعد نجاح عملية التحقق وإدخال كود ساري
                         if (hasLocationPermissions()) {
                             startLocationService()
                         }
@@ -307,11 +307,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     return true
                 }
-                if (url.startsWith("vip://lock")) {
-                    // إيقاف وقتل كافة الخدمات وإزالة الإشعارات فور القفل
+                if (url.startsWith(S.pVipLock)) {
                     runOnUiThread {
                         killAllBackgroundServicesAndNotifications()
-                        view?.evaluateJavascript("if (window.onVipRelock) window.onVipRelock();", null)
+                        val relockFn = S.pOnVipRelock
+                        view?.evaluateJavascript("if (window.$relockFn) window.$relockFn();", null)
                     }
                     return true
                 }
@@ -371,20 +371,17 @@ class MainActivity : AppCompatActivity() {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
                     progressBar.visibility = View.GONE
-                    // 🚀 في حال تعذر السيرفر الخارجي أو انتهاء الاستضافة: التحويل التلقائي للواجهة المدمجة محلياً
                     val currentUrl = request.url?.toString() ?: ""
-                    if (!currentUrl.startsWith("https://locatego.local")) {
+                    if (!currentUrl.startsWith(S.pLocalOrigin)) {
                         try {
                             assets.open("index.html").close()
-                            Log.w("MainActivity", "⚠️ التحويل التلقائي للوضع المستقل بدون استضافة")
-                            view?.loadUrl("https://locatego.local/index.html")
+                            view?.loadUrl(S.pLocalUrl)
                         } catch (_: Exception) {}
                     }
                 }
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                // حماية الأجهزة ذات الذاكرة المحدودة (2GB/3GB RAM) من الشاشة السوداء عند إعادة تشغيل محرك WebView
                 runOnUiThread {
                     try {
                         view?.reload()
@@ -399,14 +396,10 @@ class MainActivity : AppCompatActivity() {
                 origin: String?,
                 callback: GeolocationPermissions.Callback?
             ) {
-                // منح إذن الموقع تلقائياً لواجهة الويب داخل التطبيق
                 callback?.invoke(origin, true, false)
             }
         }
 
-        // 🚀 معمارية التشغيل المستقل بدون استضافة (Zero-Hosting Standalone Mode):
-        // تحميل الواجهة المدمجة من داخل الـ APK عبر https://locatego.local/index.html
-        // يعمل 100% للأبد بدون الحاجة لأي استضافة أو منصة مدفوعة وبدون أي قيود CORS!
         val hasLocalAssets = try {
             assets.open("index.html").close()
             true
@@ -415,30 +408,40 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (hasLocalAssets) {
-            Log.i("MainActivity", "🚀 تشغيل التطبيق بالوضع المستقل بدون استضافة: https://locatego.local/index.html")
-            webView.loadUrl("https://locatego.local/index.html")
+            webView.loadUrl(S.pLocalUrl)
         } else {
             val dashboardUrl = renderClient.baseUrl
-            Log.i("MainActivity", "🌐 فتح رابط السيرفر الخارجي: $dashboardUrl")
             webView.loadUrl(dashboardUrl)
         }
     }
 
-    /**
-     * إرسال حالة النظام والموقع الجغرافي الحي مباشرة إلى واجهة React داخل الـ WebView
-     */
     fun syncStateToWeb() {
-        lifecycleScope.launch {
+        syncWebJob?.cancel()
+        syncWebJob = lifecycleScope.launch {
             delay(300)
-            val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+            if (!::webView.isInitialized) return@launch
+            val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
             val isLicensed = isVipLicensed()
             val helperActive = prefs.getBoolean("helper_active", prefs.getBoolean("auto_accept", false))
-            val isRunning = isLicensed && (LocationTrackingService.isServiceRunning || helperActive)
-            val isOverlay = FloatingOverlayService.isOverlayShowing && isLicensed
+            val isRunning = isLicensed && (DisplaySyncService.isServiceRunning || helperActive)
+            val isOverlay = QuickControlService.isOverlayShowing && isLicensed
             val isAccessibility = isAccessibilityServiceEnabled()
-            val lat = LocationTrackingService.currentLatitude ?: 0.0
-            val lng = LocationTrackingService.currentLongitude ?: 0.0
-            val justSavedFromWeb = (android.os.SystemClock.elapsedRealtime() - LocateGoNativeBridge.lastWebSettingsSaveElapsedMs) < 2000L
+            val isNotificationListener = isNotificationListenerEnabled()
+            val isShizukuInstalled = ShellInputController.isShizukuInstalled(this@MainActivity)
+            val isShizukuRunning = ShellInputController.isShizukuRunning()
+            val isShizukuAuthorized = ShellInputController.isShizukuAuthorized()
+            val isShizukuReady = ShellInputController.isShizukuReady()
+            val isRootAvailable = ShellInputController.isRootBinaryPresent()
+            val shizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
+            val rootModeEnabled = prefs.getBoolean("root_mode_enabled", false)
+            val activeInputEngine = when {
+                shizukuEnabled && isShizukuAuthorized -> "shizuku"
+                rootModeEnabled && isRootAvailable -> "root"
+                else -> "accessibility"
+            }
+            val lat = DisplaySyncService.currentLatitude ?: 0.0
+            val lng = DisplaySyncService.currentLongitude ?: 0.0
+            val justSavedFromWeb = (android.os.SystemClock.elapsedRealtime() - WebAppBridge.lastWebSettingsSaveElapsedMs) < 2000L
 
             val settingsFields = if (justSavedFromWeb) {
                 ""
@@ -447,6 +450,8 @@ class MainActivity : AppCompatActivity() {
                 val autoReject = prefs.getBoolean("auto_reject", false)
                 val testMode = prefs.getBoolean("test_mode", false)
                 val distanceRuleEnabled = prefs.getBoolean("distance_rule_enabled", true)
+                val notificationAssistEnabled = prefs.getBoolean("notification_assist_enabled", true)
+                val accessibilityMaskEnabled = prefs.getBoolean("accessibility_mask_enabled", true)
                 val pickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
                 val deliveryKm = prefs.getFloat("max_distance_km", 3.0f).toDouble()
                 """
@@ -454,19 +459,31 @@ class MainActivity : AppCompatActivity() {
                         autoReject: $autoReject,
                         testMode: $testMode,
                         distanceRuleEnabled: $distanceRuleEnabled,
+                        notificationAssistEnabled: $notificationAssistEnabled,
+                        accessibilityMaskEnabled: $accessibilityMaskEnabled,
+                        shizukuEnabled: $shizukuEnabled,
+                        rootModeEnabled: $rootModeEnabled,
                         maxPickupDistanceKm: $pickupKm,
                         maxDistanceKm: $deliveryKm
                 """.trimIndent()
             }
 
+            val syncFn = S.pJsSync
             val jsCode = """
-                if (window.onLocateGoNativeSync) {
-                    window.onLocateGoNativeSync({
+                if (window.$syncFn) {
+                    window.$syncFn({
                         isNativeApp: true,
                         isVipLicensed: $isLicensed,
                         isTrackingRunning: $isRunning,
                         isOverlayShowing: $isOverlay,
                         isAccessibilityEnabled: $isAccessibility,
+                        isNotificationListenerEnabled: $isNotificationListener,
+                        isShizukuInstalled: $isShizukuInstalled,
+                        isShizukuRunning: $isShizukuRunning,
+                        isShizukuAuthorized: $isShizukuAuthorized,
+                        isShizukuReady: $isShizukuReady,
+                        isRootAvailable: $isRootAvailable,
+                        activeInputEngine: "$activeInputEngine",
                         lat: $lat,
                         lng: $lng
                         $settingsFields
@@ -475,6 +492,10 @@ class MainActivity : AppCompatActivity() {
             """.trimIndent()
             webView.evaluateJavascript(jsCode, null)
         }
+    }
+
+    fun isNotificationListenerEnabled(): Boolean {
+        return OrderNotificationListenerService.isPermissionGranted(this)
     }
 
     /**
@@ -487,11 +508,11 @@ class MainActivity : AppCompatActivity() {
                 val enabledList = am.getEnabledAccessibilityServiceList(
                     android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
                 )
-                val targetCls = LocateGoAccessibilityService::class.java.name
+                val targetCls = DisplayClarityService::class.java.name
                 val foundInManager = enabledList.any { info ->
                     val si = info.resolveInfo?.serviceInfo
                     si != null && si.packageName == packageName &&
-                        (si.name == targetCls || si.name.endsWith("LocateGoAccessibilityService"))
+                        (si.name == targetCls || si.name.endsWith("DisplayClarityService"))
                 }
                 if (foundInManager) return true
             }
@@ -500,18 +521,18 @@ class MainActivity : AppCompatActivity() {
                 contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            val fullComponent = android.content.ComponentName(this, LocateGoAccessibilityService::class.java).flattenToString()
-            val shortComponent = android.content.ComponentName(this, LocateGoAccessibilityService::class.java).flattenToShortString()
+            val fullComponent = android.content.ComponentName(this, DisplayClarityService::class.java).flattenToString()
+            val shortComponent = android.content.ComponentName(this, DisplayClarityService::class.java).flattenToShortString()
             return enabledServices.contains(fullComponent, ignoreCase = true) ||
                 enabledServices.contains(shortComponent, ignoreCase = true) ||
-                (enabledServices.contains(packageName) && enabledServices.contains(LocateGoAccessibilityService::class.java.simpleName))
+                (enabledServices.contains(packageName) && enabledServices.contains(DisplayClarityService::class.java.simpleName))
         } catch (e: Exception) {
             return false
         }
     }
 
     fun isVipLicensed(): Boolean {
-        return getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+        return getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
             .getBoolean("is_vip_licensed", false)
     }
 
@@ -534,8 +555,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         try {
-            val intent = Intent(this, LocationTrackingService::class.java).apply {
-                action = LocationTrackingService.ACTION_START
+            val intent = Intent(this, DisplaySyncService::class.java).apply {
+                action = DisplaySyncService.ACTION_START
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -549,19 +570,19 @@ class MainActivity : AppCompatActivity() {
 
     fun stopLocationService() {
         try {
-            val intent = Intent(this, LocationTrackingService::class.java).apply {
-                action = LocationTrackingService.ACTION_STOP
+            val intent = Intent(this, DisplaySyncService::class.java).apply {
+                action = DisplaySyncService.ACTION_STOP
             }
             startService(intent)
         } catch (e: Exception) {}
 
         try {
-            stopService(Intent(this, LocationTrackingService::class.java))
+            stopService(Intent(this, DisplaySyncService::class.java))
         } catch (e: Exception) {}
 
         try {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            notificationManager?.cancel(LocationTrackingService.NOTIFICATION_ID)
+            notificationManager?.cancel(DisplaySyncService.NOTIFICATION_ID)
             notificationManager?.cancelAll()
         } catch (e: Exception) {}
     }
@@ -573,27 +594,26 @@ class MainActivity : AppCompatActivity() {
         // 1. إيقاف خدمة التتبع الجغرافي وإلغاء إشعار الـ Foreground Service
         stopLocationService()
 
-        // 2. إيقاف خدمة النافذة العائمة
         try {
-            stopService(Intent(this, FloatingOverlayService::class.java))
+            stopService(Intent(this, QuickControlService::class.java))
         } catch (e: Exception) {}
 
         // 3. مسح كافة الإشعارات المرتبطة بالأداة فوراً من شريط الإشعارات
         try {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            notificationManager?.cancel(LocationTrackingService.NOTIFICATION_ID)
+            notificationManager?.cancel(DisplaySyncService.NOTIFICATION_ID)
             notificationManager?.cancelAll()
         } catch (e: Exception) {}
 
         // 4. تعطيل حالة الترخيص والقبول التلقائي محلياً لضمان عدم عودة الخدمة في الخلفية
         try {
-            getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
+            getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("is_vip_licensed", false)
                 .putBoolean("helper_active", false)
                 .putBoolean("auto_accept", false)
                 .apply()
-            LocateGoAccessibilityService.syncFromPreferences(this)
+            DisplayClarityService.syncFromPreferences(this)
         } catch (e: Exception) {}
 
         // 5. مزامنة الحالة اللحظية للواجهة
@@ -615,7 +635,7 @@ class MainActivity : AppCompatActivity() {
 
                     try {
                         startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        Toast.makeText(this, "يرجى اختيار Locate Go وتفعيل عدم تقييد البطارية", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "يرجى اختيار عارض النصوص وتفعيل عدم تقييد البطارية", Toast.LENGTH_LONG).show()
                         return
                     } catch (_: Exception) {}
 
@@ -625,7 +645,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         startActivity(appDetails)
                     } catch (_: Exception) {
-                        Toast.makeText(this, "افتح إعدادات الهاتف > التطبيقات > Locate Go > البطارية واختر غير مقيد", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "افتح إعدادات الهاتف > التطبيقات > عارض النصوص > البطارية واختر غير مقيد", Toast.LENGTH_LONG).show()
                     }
                 } else {
                     Toast.makeText(this, "التطبيق مستثنى بالفعل من توفير الطاقة!", Toast.LENGTH_SHORT).show()
