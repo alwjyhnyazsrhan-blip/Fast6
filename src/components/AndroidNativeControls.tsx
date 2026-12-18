@@ -13,8 +13,7 @@ import {
   RefreshCw,
   Target,
   Zap,
-  Bell,
-  Cpu
+  ScanEye
 } from 'lucide-react';
 import { getNativeBridge, isRunningInAndroidApp } from '../utils/nativeBridge';
 import { LocateGoSettings, LocateGoStatus } from '../types';
@@ -24,7 +23,6 @@ interface AndroidNativeControlsProps {
   status: LocateGoStatus;
   onTogglePower: () => void;
   onUpdateSettings: (newSettings: Partial<LocateGoSettings>) => void;
-  onOpenNonRootStealth?: (tab?: 'methods' | 'stealth') => void;
 }
 
 const TARGET_PACKAGES_INFO = [
@@ -41,7 +39,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
   status,
   onTogglePower,
   onUpdateSettings,
-  onOpenNonRootStealth,
 }) => {
   const isAndroid = isRunningInAndroidApp();
   const [nativeStatus, setNativeStatus] = useState<{
@@ -49,15 +46,19 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     hasOverlayPermission?: boolean;
     isOverlayShowing?: boolean;
     isAccessibilityEnabled?: boolean;
-    isNotificationListenerEnabled?: boolean;
-    isShizukuRunning?: boolean;
-    isShizukuAuthorized?: boolean;
-    isRootAvailable?: boolean;
-    activeInputEngine?: string;
     currentLatitude?: number | null;
     currentLongitude?: number | null;
     isNativeApp?: boolean;
     androidVersion?: string;
+    isRunningInsideVirtual?: boolean;
+    virtualContainerInstalled?: boolean;
+    virtualContainerPackage?: string;
+    virtualContainerDetected?: boolean;
+    virtualContainerCanReadNodes?: boolean;
+    isScreenOcrRunning?: boolean;
+    screenOcrStatus?: string;
+    screenOcrLastSummary?: string;
+    screenOcrLastError?: string;
   }>({});
 
   const refreshNativeState = () => {
@@ -68,9 +69,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
         if (typeof bridge.isAccessibilityEnabled === 'function') {
           res.isAccessibilityEnabled = bridge.isAccessibilityEnabled();
         }
-        if (typeof bridge.isNotificationListenerEnabled === 'function') {
-          res.isNotificationListenerEnabled = bridge.isNotificationListenerEnabled();
-        }
         setNativeStatus(res);
       } catch {
         // Fallback
@@ -80,8 +78,19 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
 
   useEffect(() => {
     refreshNativeState();
-    const timer = setInterval(refreshNativeState, 3000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        refreshNativeState();
+      }
+    }, 3000);
+    const onVisibility = () => {
+      if (!document.hidden) refreshNativeState();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const handleOpenAccessibility = () => {
@@ -112,14 +121,25 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     }
   };
 
-  const handleOpenNotificationListener = () => {
+  const handleToggleScreenOcr = () => {
     const bridge = getNativeBridge();
-    if (bridge && typeof bridge.openNotificationListenerSettings === 'function') {
-      bridge.openNotificationListenerSettings();
+    if (bridge && typeof bridge.toggleScreenOcr === 'function') {
+      bridge.toggleScreenOcr();
+      setTimeout(refreshNativeState, 600);
     } else {
-      alert('متاح فقط عند تشغيل التطبيق داخل بيئة أندرويد (Single App)');
+      alert('متاح فقط عند تشغيل النسخة المحدّثة من تطبيق أندرويد');
     }
   };
+
+  const virtualBadge = nativeStatus.isScreenOcrRunning
+    ? { text: 'قراءة الشاشة (OCR) نشطة 👁️', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
+    : nativeStatus.isRunningInsideVirtual
+      ? { text: 'يعمل داخل VPhoneOS ✅', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
+      : nativeStatus.virtualContainerDetected && !nativeStatus.virtualContainerCanReadNodes
+        ? { text: 'شاشة VPhoneOS معزولة ⚠️', cls: 'text-amber-300 bg-amber-950/60 border-amber-500/40' }
+        : nativeStatus.virtualContainerDetected && nativeStatus.virtualContainerCanReadNodes
+          ? { text: 'تمت قراءة نافذة المحاكي ✅', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
+          : { text: 'متوافق مع VPhoneOS', cls: 'text-cyan-300 bg-cyan-950/60 border-cyan-500/40' };
 
   return (
     <div className="bg-gradient-to-br from-[#0e1626] to-[#0a0f1d] border border-cyan-500/30 rounded-2xl p-5 shadow-xl relative overflow-hidden">
@@ -152,31 +172,19 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {onOpenNonRootStealth && (
-            <button
-              type="button"
-              onClick={() => onOpenNonRootStealth('methods')}
-              className="flex items-center gap-1.5 text-xs text-emerald-300 hover:text-emerald-200 bg-emerald-950/50 border border-emerald-500/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>Shizuku والروت وقناع الإخفاء</span>
-            </button>
-          )}
-          {isAndroid && (
-            <button
-              onClick={refreshNativeState}
-              className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>تحديث حالة النظام</span>
-            </button>
-          )}
-        </div>
+        {isAndroid && (
+          <button
+            onClick={refreshNativeState}
+            className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-3 py-1.5 rounded-lg cursor-pointer active:scale-95 transition-all"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>تحديث حالة النظام</span>
+          </button>
+        )}
       </div>
 
       {/* Quick Action Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
         {/* Button 1: Accessibility Service */}
         <button
           onClick={handleOpenAccessibility}
@@ -200,46 +208,15 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
               {nativeStatus.isAccessibilityEnabled ? 'الخدمة مفعلة ✅' : 'يلزم التفعيل ⚡'}
             </span>
           </div>
-          <span className="text-sm font-semibold text-white mb-0.5">خدمة إمكانية الوصول + 🛡️ قناع الإخفاء</span>
+          <span className="text-sm font-semibold text-white mb-0.5">خدمة إمكانية الوصول (قراءة الشاشة)</span>
           <span className="text-[11px] text-slate-400 leading-relaxed">
             {nativeStatus.isAccessibilityEnabled
-              ? 'الخدمة نشطة وقناع إخفاء البصمة مفعّل لقراءة الطلبات والسحب.'
+              ? 'الخدمة نشطة وتعمل الآن، قادرة على قراءة الطلبات والسحب التلقائي.'
               : 'اضغط لفتح إعدادات الهاتف وتفعيل Locate Go للسماح بالسحب التلقائي.'}
           </span>
         </button>
 
-        {/* Button 2: Smart Notification Listener */}
-        <button
-          onClick={handleOpenNotificationListener}
-          className={`flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border transition-all cursor-pointer group ${
-            nativeStatus.isNotificationListenerEnabled
-              ? 'border-cyan-500/40 hover:bg-slate-800/60'
-              : 'border-cyan-500/30 hover:border-cyan-400 bg-cyan-950/15 hover:bg-cyan-950/30'
-          }`}
-        >
-          <div className="flex items-center justify-between w-full mb-2">
-            <div className={`p-2 rounded-lg transition-transform group-hover:scale-105 ${
-              nativeStatus.isNotificationListenerEnabled ? 'bg-cyan-500/10 text-cyan-400' : 'bg-amber-500/10 text-amber-400'
-            }`}>
-              <Bell className="w-4 h-4" />
-            </div>
-            <span className={`text-[11px] px-2 py-0.5 rounded-md border ${
-              nativeStatus.isNotificationListenerEnabled
-                ? 'text-cyan-300 bg-cyan-950/60 border-cyan-500/30'
-                : 'text-amber-300 bg-amber-950/60 border-amber-500/40'
-            }`}>
-              {nativeStatus.isNotificationListenerEnabled ? 'مفعّل ✅' : 'يلزم الإذن ⚡'}
-            </span>
-          </div>
-          <span className="text-sm font-semibold text-white mb-0.5">مستمع الإشعارات الذكي (بدون روت)</span>
-          <span className="text-[11px] text-slate-400 leading-relaxed">
-            {nativeStatus.isNotificationListenerEnabled
-              ? 'يلتقط إشعارات الطلبات فور وصولها لتسريع الفحص مع بقاء شروط المسافة.'
-              : 'اضغط لمنح إذن قراءة الإشعارات لتسريع التقاط الطلبات بدون Shizuku.'}
-          </span>
-        </button>
-
-        {/* Button 3: Floating Overlay Pill */}
+        {/* Button 2: Floating Overlay Pill */}
         <button
           onClick={handleToggleOverlay}
           className="flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 hover:bg-slate-800/60 transition-all cursor-pointer group"
@@ -262,7 +239,7 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           </span>
         </button>
 
-        {/* Button 4: Battery Optimization */}
+        {/* Button 3: Battery Optimization */}
         <button
           onClick={handleBatteryOptimization}
           className="flex flex-col text-right p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-amber-500/40 hover:bg-slate-800/60 transition-all cursor-pointer group"
@@ -282,12 +259,72 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
         </button>
       </div>
 
+      {/* VPhoneOS Virtual Phone Compatibility & Host Screen OCR Card */}
+      <div className="mt-4 p-3.5 rounded-xl bg-slate-900/75 border border-indigo-500/35">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-indigo-400" />
+            <span className="text-xs font-bold text-white">قراءة بطاقات Locate Go داخل VPhoneOS</span>
+          </div>
+          <span className={`text-[11px] px-2 py-0.5 rounded-md border font-semibold ${virtualBadge.cls}`}>
+            {virtualBadge.text}
+          </span>
+        </div>
+
+        <p className="text-[11px] text-slate-300 leading-relaxed mb-3">
+          يمكنك الآن تشغيل الأداة على <strong className="text-white">الهاتف الأصلي</strong> وترك Locate Go داخل <strong className="text-white">VPhoneOS</strong> عبر ميزة <strong className="text-cyan-300">قراءة الشاشة (OCR)</strong> المصمّمة لقراءة المسافتين الرقميتين (المطعم والعميل) وزر <strong className="text-white">Reject</strong> وتحديد موقع مقبض السحب الأخضر بدقة عالية، مع بقاء جميع شروط المسافات والرفض/الاختبار كما هي.
+        </p>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-bold text-white flex items-center gap-1.5">
+              <ScanEye className="w-4 h-4 text-cyan-400" />
+              <span>قراءة الشاشة (OCR) لـ VPhoneOS</span>
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {nativeStatus.screenOcrLastSummary
+                ? `آخر قراءة: ${nativeStatus.screenOcrLastSummary}`
+                : nativeStatus.screenOcrLastError
+                  ? nativeStatus.screenOcrLastError
+                  : nativeStatus.isScreenOcrRunning
+                    ? 'تراقب الشاشة الآن بانتظار ظهور بطاقة طلب داخل VPhoneOS...'
+                    : 'تعمل محلياً على الهاتف الأساسي بإذن التقاط الشاشة وخدمة إمكانية الوصول.'}
+            </span>
+          </div>
+          <button
+            onClick={handleToggleScreenOcr}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
+              nativeStatus.isScreenOcrRunning
+                ? 'bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400/40'
+                : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+            }`}
+          >
+            {nativeStatus.isScreenOcrRunning ? 'إيقاف قراءة الشاشة' : 'تفعيل قراءة الشاشة (OCR)'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] mt-2.5">
+          <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-2 text-slate-300">
+            <strong className="text-indigo-300 block mb-0.5">1. إمكانية الوصول</strong>
+            فعّل خدمة إمكانية الوصول على الهاتف الأصلي لتنفيذ السحب أو الرفض.
+          </div>
+          <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-2 text-slate-300">
+            <strong className="text-indigo-300 block mb-0.5">2. تشغيل OCR</strong>
+            اضغط «تفعيل قراءة الشاشة (OCR)» ووافق على إذن التقاط الشاشة.
+          </div>
+          <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-2 text-slate-300">
+            <strong className="text-indigo-300 block mb-0.5">3. فتح VPhoneOS</strong>
+            افتح Locate Go داخل VPhoneOS واترك البطاقات تُقرأ تلقائياً.
+          </div>
+        </div>
+      </div>
+
       {/* Target Delivery Applications Matrix */}
       <div className="mt-4 pt-3.5 border-t border-slate-800/80">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-cyan-400" />
-            <span className="text-xs font-bold text-white">حزم تطبيقات التوصيل المستهدفة (6 حزم نشطة - Zero Delay):</span>
+            <span className="text-xs font-bold text-white">حزم تطبيقات التوصيل المستهدفة (6 حزم + VPhoneOS - Zero Delay):</span>
           </div>
           <span className="text-[11px] text-teal-300 font-medium flex items-center gap-1">
             <Zap className="w-3 h-3 text-teal-400" />
@@ -336,10 +373,6 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
           <span>القبول التلقائي: <strong className={settings.autoAccept ? 'text-emerald-400' : 'text-slate-400'}>{settings.autoAccept ? 'مفعل' : 'معطل'}</strong></span>
           <span>•</span>
           <span>الرفض التلقائي: <strong className={settings.autoReject ? 'text-rose-400' : 'text-slate-400'}>{settings.autoReject ? 'مفعل' : 'معطل'}</strong></span>
-          <span>•</span>
-          <span>قناع الإخفاء: <strong className={(settings.accessibilityMaskEnabled ?? true) ? 'text-emerald-400' : 'text-slate-400'}>{(settings.accessibilityMaskEnabled ?? true) ? 'نشط 🛡️' : 'متوقف'}</strong></span>
-          <span>•</span>
-          <span>Shizuku ADB: <strong className={settings.shizukuEnabled ? 'text-cyan-300' : 'text-slate-400'}>{settings.shizukuEnabled ? (nativeStatus.isShizukuAuthorized ? 'متصل ⚡' : 'مفعل') : 'احتياطي'}</strong></span>
           {settings.testMode && (
             <>
               <span>•</span>

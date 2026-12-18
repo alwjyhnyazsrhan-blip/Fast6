@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -17,74 +17,211 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ThreadLocalRandom
 import java.util.regex.Pattern
 
 /**
- * DisplayClarityService
+ * LocateGoAccessibilityService
+ * محرك الرصد الخارق والنقر الفوري بدون أي تأخير (Zero-Delay Ultra-Fast Auto-Accept Engine).
+ *
+ * المواصفات الفنية للسرعة القصوى:
+ * 1. NotificationTimeout = 0ms: إلغاء كلي لأي تأخير أو كبح على مستوى نظام تشغيل أندرويد.
+ * 2. In-Memory Volatile Settings: قراءة إعدادات المسافة والقبول من الذاكرة الحية (0ns) دون الوصول للقرص.
+ * 3. Single-Pass O(N) Scan: فحص الشاشة واستخراج مسافة العميل واصطياد زر القبول في دورة مسح واحدة فائقة السرعة.
+ * 4. Zero-Delay Hardware Tap: تنفيذ النقر المزدوج (ACTION_CLICK + Gesture Tap 1ms) في أجزاء من الثانية فور ظهور العنصر.
+ * 5. معيار القبول الصارم: مسافة العميل / الوجهة <= الحد الأقصى (مثلاً 2 كم) مع فتح مسافة المطعم دون أي قيد.
+ * 6. إلغاء أي تأخيرات أو Timeouts: تحويل جميع عمليات التوثيق، الصوت، والاهتزاز إلى مسارات خلفية غير معطلة (Dispatchers.IO).
  */
-class DisplayClarityService : AccessibilityService() {
+class LocateGoAccessibilityService : AccessibilityService() {
 
     companion object {
-        val TARGET_PACKAGES: Set<String> by lazy { S.targetPkgs.toSet() }
+        // مصفوفة حزم تطبيقات التوصيل المستهدفة
+        val TARGET_PACKAGES = setOf(
+            "sa.lg.android.locate",
+            "sa.lg.android.locatcc",
+            "sa.lg.android.locati",
+            "sa.lg.android.locatm",
+            "sa.lg.android.locatg",
+            "sa.lg.android.locatf",
+            "Sa.lg.android.locate",
+            "Sa.lg.android.locati",
+            "Sa.lg.android.locatf"
+        )
+
+        // حزم المحاكيات والهواتف الافتراضية (مثل VPhoneOS / VPhoneGaGa / VMOS) لقراءة Locate Go إن عرضت عناصره أو عند التشغيل داخلها
+        val VIRTUAL_CONTAINER_PACKAGES = setOf(
+            "com.vphonegaga.titan",
+            "com.vphonegaga.app",
+            "com.vphoneos.android",
+            "com.vphoneos.app",
+            "com.vphoneos.lite",
+            "com.titan.vphoneos",
+            "com.vmos.pro",
+            "com.vmos.app",
+            "com.x8zs.sandbox",
+            "com.f1player",
+            "com.gspace.android",
+            "com.lbe.parallel.intl",
+            "com.parallel.space.lite",
+            "com.dualspace.multispace.android",
+            "com.excelliance.dualaid",
+            "com.cloneapp.parallelspace.dualspace"
+        )
+
+        private val VIRTUAL_CONTAINER_TOKENS = listOf(
+            "vphoneos", "vphonegaga", "vphone", "titan.vphone", "virtualandroid",
+            "virtualmaster", "vmos", "x8sandbox", "x8zs", "f1vm", "f1player",
+            "gspace", "parallel.space", "dualspace", "multispace", "dualaid",
+            "cloneapp", "virtualspace", "vspace"
+        )
+
+        // تشخيص حي لمعرفة إن كان VPhoneOS على الهاتف الأساسي يعرض نصوص Locate Go أم يعزلها كسطح فيديو (SurfaceView)
+        @Volatile var lastVirtualContainerPkg: String = ""
+        @Volatile var lastVirtualContainerSeenMs: Long = 0L
+        @Volatile var lastVirtualContainerReadableMs: Long = 0L
+        @Volatile var lastVirtualContainerHasReadableNodes: Boolean = false
+        @Volatile var lastVirtualContainerOrderSeenMs: Long = 0L
+
+        fun isExcludedPackage(pkg: String?): Boolean {
+            if (pkg.isNullOrBlank()) return true
+            val p = pkg.trim().lowercase()
+            // 🛡️ استبعاد قطعي وشامل لتطبيق واتساب وواتساب الأعمال وتطبيقات الدردشة: ممنوع مراقبتها أو السحب أو النقر عليها
+            if (p.contains("whatsapp") || p.contains("com.whatsapp") || p == "com.whatsapp.w4b" || p.contains("telegram")) return true
+            // استثناء نظام أندرويد ولوحات المفاتيح وتطبيقنا المساعد
+            if (p == "com.locatego.driver" || p.contains("android.systemui") || p.contains("inputmethod") || p.contains("launcher")) return true
+            return false
+        }
+
+        fun isVirtualContainerPackage(pkg: String?): Boolean {
+            if (isExcludedPackage(pkg)) return false
+            val p = pkg!!.trim().lowercase()
+            return VIRTUAL_CONTAINER_PACKAGES.any { p == it || p.contains(it) } ||
+                    VIRTUAL_CONTAINER_TOKENS.any { p.contains(it) }
+        }
 
         fun isTargetPackage(pkg: String?): Boolean {
-            if (pkg.isNullOrBlank()) return false
-            val p = pkg.trim().lowercase()
-            if (S.blockedPkgs.any { p.contains(it) }) return false
-            if (p == "com.noor.textdisplay" || p == "com.noor.textdisplay.debug" || p.contains("android.systemui") || p.contains("inputmethod") || p.contains("launcher")) return false
-            return S.targetPkgs.any { p.contains(it.lowercase()) } ||
-                    S.targetPkgTokens.any { p.contains(it) }
+            if (isExcludedPackage(pkg)) return false
+            val p = pkg!!.trim().lowercase()
+            return TARGET_PACKAGES.any { p.contains(it.lowercase()) } ||
+                    p.contains("locate") ||
+                    p.contains("locat") ||
+                    p.contains("jahez") ||
+                    p.contains("saned") ||
+                    p.contains("hunger") ||
+                    p.contains("mrsool") ||
+                    p.contains("toyou") ||
+                    p.contains("ninja") ||
+                    p.contains("chefz") ||
+                    p.contains("driver") ||
+                    p.contains("courier") ||
+                    p.contains("delivery") ||
+                    p.contains("captain") ||
+                    p.contains("rider") ||
+                    p.contains("order") ||
+                    p.contains("shgardi") ||
+                    p.contains("barq") ||
+                    p.contains("keta") ||
+                    p.contains("careem") ||
+                    p.contains("lugmety")
         }
 
-        private val bidiStripRegex = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
-        private val arabicTashkeelRegex = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
-
-        private fun normalizeForMatch(input: String): String {
-            val stripped = input
-                .replace(bidiStripRegex, "")
-                .replace(arabicTashkeelRegex, "")
-                .lowercase()
-            val sb = StringBuilder(stripped.length)
-            for (ch in stripped) {
-                when (ch) {
-                    'أ', 'إ', 'آ' -> sb.append('ا')
-                    else -> sb.append(ch)
-                }
-            }
-            return sb.toString()
+        fun isTargetOrVirtualContainerPackage(pkg: String?): Boolean {
+            return isTargetPackage(pkg) || isVirtualContainerPackage(pkg)
         }
 
-        private val IGNORED_NAV_TEXTS: Set<String> by lazy { S.ignoredNav.toSet() }
+        // قائمة الكلمات والنصوص الواجب تجاهلها
+        private val IGNORED_NAV_TEXTS = setOf(
+            "الرئيسية", "حسابي", "الملف الشخصي", "الإعدادات", "المحفظة", "الدعم", "مساعدة",
+            "المساعدة", "تسجيل الخروج", "تسجيل خروج", "خروج", "الأرشيف", "السجل", "الإشعارات",
+            "شروط الاستخدام", "سياسة الخصوصية", "حول التطبيق", "تحديث التطبيق", "تقييم",
+            "المظهر", "اللغة", "الوضع الليلي", "حفظ", "إغلاق", "رجوع", "تخطي", "موافق",
+            "إلغاء", "تأكيد الهاتف", "رمز التحقق", "التفاصيل", "عرض التفاصيل", "التالي", "السابق",
+            "home", "profile", "settings", "wallet", "support", "help", "logout", "history",
+            "notifications", "about", "close", "back", "cancel", "menu", "next", "skip"
+        )
 
-        private val EXPLICIT_OFFER_SLIDER_KEYWORDS: List<String> by lazy { S.explicitSlider.map(::normalizeForMatch).distinct() }
+        // عبارات صريحة خاصة بأشرطة قبول عروض الطلبات فقط (الشاشة الأولى للطلبات)
+        private val EXPLICIT_OFFER_SLIDER_KEYWORDS = listOf(
+            "اسحب لقبول الطلب", "اسحب للموافقة على الطلب", "اسحب للموافقة", "اسحب لتأكيد الطلب",
+            "اسحب للتأكيد", "اسحب للقبول", "اسحب للموافقه", "اسحب للتاكيد",
+            "سحب لقبول الطلب", "سحب للقبول", "سحب للموافقة", "اسحب للقبول الطلب",
+            "slide to accept", "swipe to accept", "slide_to_accept", "swipe_to_accept", "drag to accept"
+        )
 
-        private val ACCEPT_SLIDER_KEYWORDS: List<String> by lazy { (EXPLICIT_OFFER_SLIDER_KEYWORDS + listOf("اسحب")).distinct() }
+        private val ACCEPT_SLIDER_KEYWORDS = EXPLICIT_OFFER_SLIDER_KEYWORDS + listOf("اسحب")
 
-        private val EXPLICIT_OFFER_BUTTON_KEYWORDS: List<String> by lazy { S.explicitButton.map(::normalizeForMatch).distinct() }
+        // عبارات صريحة خاصة بأزرار قبول عرض الطلب فقط
+        private val EXPLICIT_OFFER_BUTTON_KEYWORDS = listOf(
+            "قبول الطلب", "قبول العرض", "موافقة على الطلب", "تأكيد القبول",
+            "تأكيد الطلب", "إسناد الطلب", "أخذ الطلب", "accept order"
+        )
 
-        private val ACCEPT_DIRECT_BUTTON_KEYWORDS: List<String> by lazy { (EXPLICIT_OFFER_BUTTON_KEYWORDS + listOf("قبول", "اقبل", "accept")).distinct() }
+        private val ACCEPT_DIRECT_BUTTON_KEYWORDS = EXPLICIT_OFFER_BUTTON_KEYWORDS + listOf("قبول", "accept")
 
-        private val EXPLICIT_ORDER_ACCEPT_PHRASES: List<String> by lazy { (EXPLICIT_OFFER_SLIDER_KEYWORDS + EXPLICIT_OFFER_BUTTON_KEYWORDS).distinct() }
+        private val EXPLICIT_ORDER_ACCEPT_PHRASES = EXPLICIT_OFFER_SLIDER_KEYWORDS + EXPLICIT_OFFER_BUTTON_KEYWORDS
 
-        private val ALL_ACCEPT_KEYWORDS: List<String> by lazy { (ACCEPT_SLIDER_KEYWORDS + ACCEPT_DIRECT_BUTTON_KEYWORDS).distinct() }
+        // جميع كلمات القبول المدمجة للرصد السريع
+        private val ALL_ACCEPT_KEYWORDS = ACCEPT_SLIDER_KEYWORDS + ACCEPT_DIRECT_BUTTON_KEYWORDS
 
-        private val ACCEPT_BUTTON_KEYWORDS: List<String> by lazy {
-            (ALL_ACCEPT_KEYWORDS + listOf("وصول", "استلام", "تسليم", "انهاء", "تاكيد")).distinct()
-        }
+        // كلمات وأزرار القبول لاستبعادها عند استخراج اسم المتجر
+        private val ACCEPT_BUTTON_KEYWORDS = ALL_ACCEPT_KEYWORDS + listOf(
+            "وصول", "استلام", "تسليم", "إنهاء", "تأكيد"
+        )
 
-        private val OFFER_SCREEN_HEADER_SIGNALS: List<String> by lazy { S.offerHeaders.map(::normalizeForMatch).distinct() }
+        // إشارات هوية شاشة عروض الطلبات المتاحة
+        private val OFFER_SCREEN_HEADER_SIGNALS = listOf(
+            "الطلبات المتاحة", "طلبات متاحة", "طلبات جديدة", "طلب جديد", "طلب توصيل",
+            "لديك طلب", "عروض الطلبات", "العروض المتاحة", "عرض طلب", "طلبات قريبة",
+            "available orders", "new order", "new delivery", "order offer", "delivery request", "nearby orders"
+        )
 
-        private val FORBIDDEN_ACCEPT_BUTTON_KEYWORDS: List<String> by lazy { S.forbiddenBtns.map(::normalizeForMatch).distinct() }
+        // كلمات أزرار محظور الضغط أو السحب عليها كزر قبول (تشمل أزرار المرحلة الثانية وأزرار النظام)
+        private val FORBIDDEN_ACCEPT_BUTTON_KEYWORDS = listOf(
+            "وصول", "وصلت", "استلمت", "تم الاستلام", "تسليم", "سلمت", "تم التوصيل",
+            "مغادرة", "غادرت", "إنهاء", "انهاء", "إلغاء الطلب", "الغاء الطلب",
+            "بدء التوصيل", "ابدأ التوصيل", "بدء الرحلة", "تفاصيل الطلب", "اتصال", "مراسلة", "دردشة",
+            "للتحديث", "تحديث", "الرصيد", "سحب الرصيد", "سحب المبلغ", "الشروط", "الخصوصية",
+            "التالي", "السابق", "إغلاق", "حفظ", "تعديل",
+            "arrived", "arrival", "picked up", "pickup order", "start delivery", "mark delivered",
+            "complete order", "finish order", "cancel order", "call customer", "chat",
+            "refresh", "withdraw", "terms", "privacy"
+        )
 
-        private val ACTIVE_DELIVERY_LOCK_SIGNALS: List<String> by lazy { S.activeLock.map(::normalizeForMatch).distinct() }
+        // إشارات حصرية قاطعة لشاشة «قيد التوصيل» النشطة بعد قبول الطلب (تمنع التفاعل نهائياً حتى لو بقي التبويب السابق في الذاكرة)
+        private val ACTIVE_DELIVERY_LOCK_SIGNALS = listOf(
+            "وقت القبول", "تاريخ الطلب", "وقت الطلب", "message the customer",
+            "رسالة للعميل", "مراسلة العميل", "على وشك الوصول",
+            "acceptance time", "order date", "order time"
+        )
 
-        private val NON_OFFER_SCREEN_SIGNALS: List<String> by lazy { (ACTIVE_DELIVERY_LOCK_SIGNALS + S.nonOfferSignals.map(::normalizeForMatch)).distinct() }
+        // إشارات قوية حصرية لبقية الشاشات غير شاشة عروض الطلبات (تفاصيل الطلب النشط، المحفظة، السجل، الحساب، الإعدادات، الدعم)
+        private val NON_OFFER_SCREEN_SIGNALS = ACTIVE_DELIVERY_LOCK_SIGNALS + listOf(
+            // شاشة الطلب النشط (الشاشة الثانية)
+            "وصلت للمطعم", "وصلت للمتجر", "الوصول للمطعم", "الوصول للمتجر", "تأكيد الوصول", "تم الوصول",
+            "استلمت الطلب", "تم الاستلام", "تأكيد الاستلام", "بدء التوصيل", "ابدأ التوصيل", "بدء الرحلة",
+            "وصلت للعميل", "تم التوصيل", "تأكيد التسليم", "إنهاء الطلب", "إلغاء الطلب",
+            "اتصال بالعميل", "اتصال بالمتجر", "الطلبات النشطة", "الطلبات الحالية", "قيمة الفاتورة", "رقم الفاتورة",
+            "arrived at store", "arrived at restaurant", "confirm pickup", "start delivery",
+            "mark delivered", "complete order", "cancel order", "active order", "current order",
+            // شاشات المحفظة والسجل والأرشيف والحساب والإعدادات والدعم والشروط
+            "الرصيد الحالي", "سحب الرصيد", "تحويل بنكي", "المعاملات المالية", "كشف حساب", "المحفظة المالية",
+            "الطلبات المكتملة", "الطلبات السابقة", "الطلبات الملغاة", "سجل الطلبات", "تاريخ الطلبات", "أرشيف الطلبات",
+            "تعديل الملف الشخصي", "تغيير كلمة المرور", "معلومات المركبة", "الوثائق والمستندات", "الهوية الوطنية",
+            "شروط الاستخدام", "سياسة الخصوصية", "الدعم الفني", "تواصل مع الدعم",
+            "my wallet", "withdraw balance", "order history", "completed orders", "past orders", "cancelled orders",
+            "account settings", "privacy policy", "terms of service", "edit profile", "help center"
+        )
 
-        private val EXPLICIT_ACCEPT_VIEW_IDS: List<String> by lazy { S.explicitViewIds }
+        // معرّفات عناصر أشرطة وأزرار قبول العرض في شاشة الطلبات الأولى فقط
+        private val EXPLICIT_ACCEPT_VIEW_IDS = listOf(
+            "slide_to_accept", "swipe_to_accept", "drag_to_accept",
+            "order_swipe", "accept_order", "order_accept", "button_order_accept"
+        )
 
-        private val ACCEPT_VIEW_IDS: List<String> by lazy { EXPLICIT_ACCEPT_VIEW_IDS + S.extraViewIds }
+        private val ACCEPT_VIEW_IDS = EXPLICIT_ACCEPT_VIEW_IDS + listOf(
+            "btn_accept", "btnaccept", "button_accept", "action_accept", "accept_layout", "accept_btn"
+        )
 
+        // تخزين الإعدادات في الذاكرة الحية المشتركة (0ns) لتحديثها لحظياً فور الحفظ من LocateGoNativeBridge
         @Volatile var liveIsVipLicensed: Boolean = false
         @Volatile var liveHelperActive: Boolean = false
         @Volatile var liveMaxAllowedKm: Double = 3.0
@@ -99,15 +236,37 @@ class DisplayClarityService : AccessibilityService() {
         @Volatile var liveTapIntervalMs: Long = 10L
         @Volatile var liveEnableCustomInterval: Boolean = false
         @Volatile var liveOrderCardLanguage: String = "ar"
-        @Volatile var liveNotificationAssistEnabled: Boolean = true
-        @Volatile var liveAccessibilityMaskEnabled: Boolean = true
-        @Volatile var liveShizukuEnabled: Boolean = false
-        @Volatile var liveRootModeEnabled: Boolean = false
-        @Volatile private var activeInstance: DisplayClarityService? = null
+        @Volatile var liveForegroundPackage: String = ""
+        @Volatile private var activeServiceRef: java.lang.ref.WeakReference<LocateGoAccessibilityService>? = null
+
+        fun dispatchExternalGesture(
+            path: Path,
+            durationMs: Long,
+            onComplete: () -> Unit,
+            onCancel: () -> Unit
+        ): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+            val service = activeServiceRef?.get() ?: return false
+            return try {
+                val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(10L, 450L))
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                service.dispatchGesture(gesture, object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        onComplete()
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        onCancel()
+                    }
+                }, null)
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun syncFromPreferences(context: Context) {
             try {
-                val prefs = context.getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+                val prefs = context.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 liveIsVipLicensed = prefs.getBoolean("is_vip_licensed", false)
                 liveAutoAccept = prefs.getBoolean("auto_accept", true)
                 liveAutoReject = prefs.getBoolean("auto_reject", false)
@@ -123,19 +282,7 @@ class DisplayClarityService : AccessibilityService() {
                 liveTapIntervalMs = prefs.getInt("tap_interval_ms", 10).toLong()
                 liveEnableCustomInterval = prefs.getBoolean("enable_custom_interval", false)
                 liveOrderCardLanguage = prefs.getString("order_card_language", "ar") ?: "ar"
-                liveNotificationAssistEnabled = prefs.getBoolean("notification_assist_enabled", true)
-                liveAccessibilityMaskEnabled = prefs.getBoolean("accessibility_mask_enabled", true)
-                liveShizukuEnabled = prefs.getBoolean("shizuku_enabled", false)
-                liveRootModeEnabled = prefs.getBoolean("root_mode_enabled", false)
             } catch (_: Exception) {}
-        }
-
-        fun onOrderNotificationReceived(context: Context, sourcePackage: String) {
-            syncFromPreferences(context)
-            if (!liveIsVipLicensed || !liveHelperActive || !liveNotificationAssistEnabled) return
-            if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
-            if (!isTargetPackage(sourcePackage)) return
-            activeInstance?.triggerBurstScanFromNotification(sourcePackage)
         }
     }
 
@@ -149,40 +296,48 @@ class DisplayClarityService : AccessibilityService() {
     @Volatile private var postAcceptCooldownUntilMs: Long = 0L
     @Volatile private var cooldownResumePackage: String = ""
     private var cooldownRescanJob: Job? = null
-    private var postAnimRescanJob: Job? = null
-    @Volatile private var lastPostAnimScheduleMs: Long = 0L
     private val packageLearnedRtl = ConcurrentHashMap<String, Boolean>()
 
-    private val pickupDistancePattern by lazy {
-        Pattern.compile(S.rxPickup, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    // تعابير نمطية مستهدفة بدقة عالية تدعم الكيلومتر والمتر وصيغتي: "المتجر 2.0 كم" و"2.0 كم المتجر"
+    private val pickupDistancePattern = Pattern.compile(
+        "(?:(?:مسافة\\s*(?:المتجر|المطعم|الاستلام)|المتجر\\s*يبعد|المطعم\\s*يبعد|مسافة\\s*الاستلام|الاستلام|المطعم|المتجر|pickup|store)\\s*[:]?\\s*(\\d+(?:[.,]\\d+)?)\\s*(كم|كيلو|km|k\\.m|متر|امتار|أمتار|meters?|meter|m|م)(?![\\p{L}\\d])|(\\d+(?:[.,]\\d+)?)\\s*(كم|كيلو|km|k\\.m|متر|امتار|أمتار|meters?|meter|m|م)\\s*[:]?\\s*(?:المتجر|المطعم|الاستلام|pickup|store))",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
 
-    private val deliveryDistancePattern by lazy {
-        Pattern.compile(S.rxDelivery, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    private val deliveryDistancePattern = Pattern.compile(
+        "(?:(?:مسافة\\s*(?:العميل|التوصيل|الوجهة)|العميل\\s*يبعد|مسافة\\s*التوصيل|التوصيل|العميل|الوجهة|delivery|dropoff|customer)\\s*[:]?\\s*(\\d+(?:[.,]\\d+)?)\\s*(كم|كيلو|km|k\\.m|متر|امتار|أمتار|meters?|meter|m|م)(?![\\p{L}\\d])|(\\d+(?:[.,]\\d+)?)\\s*(كم|كيلو|km|k\\.m|متر|امتار|أمتار|meters?|meter|m|م)\\s*[:]?\\s*(?:العميل|التوصيل|الوجهة|delivery|dropoff|customer))",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
 
-    private val generalDistancePattern by lazy {
-        Pattern.compile(S.rxGeneralDist, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    private val generalDistancePattern = Pattern.compile(
+        "(?:المسافة\\s*الإجمالية|إجمالي\\s*المسافة|المسافة\\s*الكلية|المسافة|يبعد|تبعد|distance|total)?\\s*[:]?\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:كم|كيلو|km|k\\.m)",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
 
-    private val payoutPattern by lazy {
-        Pattern.compile(S.rxPayout, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    private val payoutPattern = Pattern.compile(
+        "(?:الأجر|المبلغ|السعر|قيمة\\s*التوصيل|الربح|الأرباح|fee|sar|payout)?\\s*[:]?\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:ر\\.س|ريال|sar|SAR|ر\\.\\s*س)",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
 
-    private val orderIdPattern by lazy {
-        Pattern.compile(S.rxOrderId, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    private val orderIdPattern = Pattern.compile(
+        "(?:رقم\\s*الطلب|الطلب\\s*رقم|طلب\\s*#|Order\\s*#?|ID\\s*[:#]?|#)\\s*([A-Za-z0-9\\-_]{3,15})",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
 
-    private val districtPattern by lazy {
-        Pattern.compile(S.rxDistrict, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    private val districtPattern = Pattern.compile(
+        "(?:التوصيل\\s*إلى|الوجهة|العميل|حي|district)?\\s*[:]?\\s*(حي\\s+[\\u0600-\\u06FF]+(?:\\s+[\\u0600-\\u06FF]+)?)",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
 
-    private val kmPattern by lazy {
-        Pattern.compile(S.rxKm, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
-    private val meterPattern by lazy {
-        Pattern.compile(S.rxMeter, Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
-    }
+    private val kmPattern = Pattern.compile(
+        "(\\d+(?:[.,]\\d+)?)\\s*(?:كم|كيلو|km|k\\.m)",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
+    private val meterPattern = Pattern.compile(
+        "(?<![:\\d.])(\\d{2,4})\\s*(?:متر|امتار|أمتار|meters?|meter|m|م)(?![\\p{L}\\d])",
+        Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+    )
+    private val bidiStripRegex = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
     private val shortMeterUnitRegex = Regex("\\d\\s*[مm](?=$|[^\\p{L}])", RegexOption.IGNORE_CASE)
 
     @Volatile private var cachedDisplayRefreshHz: Float = 60f
@@ -196,32 +351,32 @@ class DisplayClarityService : AccessibilityService() {
     private val failedSwipeBackoffCache = ConcurrentHashMap<String, Long>()
     private val failedSwipeCountCache = ConcurrentHashMap<String, Int>()
     @Volatile private var lastIdleContentScanMs: Long = 0L
+    @Volatile private var lastStructuralContentScanMs: Long = 0L
+    @Volatile private var isLegacyOrVirtualEnv: Boolean = false
 
-    private fun rndFloat(min: Float, max: Float): Float {
-        return min + ThreadLocalRandom.current().nextFloat() * (max - min)
-    }
-
-    private fun rndLong(minInclusive: Long, maxInclusive: Long): Long {
-        return if (maxInclusive <= minInclusive) minInclusive
-        else ThreadLocalRandom.current().nextLong(minInclusive, maxInclusive + 1L)
-    }
-
-    private fun buildOrganicTapPath(cx: Float, cy: Float, screenWidth: Float, screenHeight: Float): Pair<Path, Long> {
-        val jx = rndFloat(-2.2f, 2.2f) * cachedDensity
-        val jy = rndFloat(-1.9f, 1.9f) * cachedDensity
-        val x1 = (cx + jx).coerceIn(2f, screenWidth - 2f)
-        val y1 = (cy + jy).coerceIn(2f, screenHeight - 2f)
-        val dx = rndFloat(-1.1f, 1.1f) * cachedDensity
-        val dy = rndFloat(-1.1f, 1.1f) * cachedDensity
-        val x2 = (x1 + dx).coerceIn(2f, screenWidth - 2f)
-        val y2 = (y1 + dy).coerceIn(2f, screenHeight - 2f)
-        val ctrlX = ((x1 + x2) * 0.5f + rndFloat(-0.6f, 0.6f) * cachedDensity).coerceIn(2f, screenWidth - 2f)
-        val ctrlY = ((y1 + y2) * 0.5f + rndFloat(-0.6f, 0.6f) * cachedDensity).coerceIn(2f, screenHeight - 2f)
-        val path = Path().apply {
-            moveTo(x1, y1)
-            quadTo(ctrlX, ctrlY, x2, y2)
+    private fun detectLegacyOrVirtualEnvironment(): Boolean {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) return true
+        return try {
+            val combined = listOf(
+                Build.FINGERPRINT,
+                Build.MODEL,
+                Build.MANUFACTURER,
+                Build.BRAND,
+                Build.PRODUCT,
+                Build.DEVICE,
+                Build.HARDWARE,
+                Build.DISPLAY
+            ).joinToString(" ").lowercase()
+            combined.contains("vphone") ||
+                combined.contains("titan") ||
+                combined.contains("vmos") ||
+                combined.contains("x8sandbox") ||
+                combined.contains("virtual") ||
+                combined.contains("goldfish") ||
+                combined.contains("ranchu")
+        } catch (_: Exception) {
+            false
         }
-        return path to rndLong(30L, 48L)
     }
 
     private fun refreshCachedDisplayMetrics() {
@@ -280,36 +435,38 @@ class DisplayClarityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        activeInstance = this
+        activeServiceRef = java.lang.ref.WeakReference(this)
         renderClient = RenderApiClient(this)
-        ShellInputController.init(this)
+        isLegacyOrVirtualEnv = detectLegacyOrVirtualEnvironment()
         refreshCachedDisplayMetrics()
-        initLiveSettingsCache()
-        applyStealthServiceProfile()
-    }
 
-    private fun applyStealthServiceProfile() {
+        // 1. تهيئة خدمة Accessibility بأقصى سرعة مع حماية أندرويد 7 وبيئة VPhoneOS من التعليق
         try {
-            val info = serviceInfo ?: return
-            info.notificationTimeout = if (liveAccessibilityMaskEnabled) 4L else 1L
-            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                    AccessibilityEvent.TYPE_WINDOWS_CHANGED or
-                    AccessibilityEvent.TYPE_VIEW_SCROLLED
-            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_VISUAL
-            var flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-            if (!liveAccessibilityMaskEnabled || !liveShizukuEnabled) {
-                flags = flags or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            val info = serviceInfo
+            if (info != null) {
+                info.notificationTimeout = if (isLegacyOrVirtualEnv) 60L else 0L
+                info.eventTypes = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                        AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                        AccessibilityEvent.TYPE_VIEW_SCROLLED
+                info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+                info.flags = info.flags or
+                        AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                        AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                        AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                serviceInfo = info
             }
-            info.flags = flags
-            serviceInfo = info
         } catch (_: Exception) {}
+
+        // 2. تفعيل ذاكرة الإعدادات الفورية
+        initLiveSettingsCache()
+
+        Log.i("LocateGoService", "⚡ Engine ACTIVATED (${cachedDisplayRefreshHz}Hz • ${cachedScreenWidth.toInt()}x${cachedScreenHeight.toInt()} • LiteMode=$isLegacyOrVirtualEnv • Timeout=${if (isLegacyOrVirtualEnv) 60 else 0}ms).")
     }
 
     private fun initLiveSettingsCache() {
         syncFromPreferences(this)
-        val prefs = getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
 
         sharedPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
             when (key) {
@@ -336,45 +493,9 @@ class DisplayClarityService : AccessibilityService() {
                 "tap_interval_ms" -> liveTapIntervalMs = sp.getInt("tap_interval_ms", 10).toLong()
                 "enable_custom_interval" -> liveEnableCustomInterval = sp.getBoolean("enable_custom_interval", false)
                 "order_card_language" -> liveOrderCardLanguage = sp.getString("order_card_language", "ar") ?: "ar"
-                "notification_assist_enabled" -> liveNotificationAssistEnabled = sp.getBoolean("notification_assist_enabled", true)
-                "accessibility_mask_enabled" -> {
-                    liveAccessibilityMaskEnabled = sp.getBoolean("accessibility_mask_enabled", true)
-                    applyStealthServiceProfile()
-                }
-                "shizuku_enabled" -> {
-                    liveShizukuEnabled = sp.getBoolean("shizuku_enabled", false)
-                    if (liveShizukuEnabled) {
-                        ShellInputController.ensureBound(applicationContext)
-                    }
-                    applyStealthServiceProfile()
-                }
-                "root_mode_enabled" -> liveRootModeEnabled = sp.getBoolean("root_mode_enabled", false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
-    }
-
-    private fun triggerBurstScanFromNotification(targetPkg: String) {
-        if (!liveIsVipLicensed || !liveHelperActive || !liveNotificationAssistEnabled) return
-        if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
-        lastIdleContentScanMs = 0L
-        currentForegroundPackage = targetPkg
-        val delays = longArrayOf(0L, 140L, 320L)
-        for (waitMs in delays) {
-            mainHandler.postDelayed({
-                if (!liveIsVipLicensed || !liveHelperActive || !liveNotificationAssistEnabled) return@postDelayed
-                if (isBatchGestureRunning || System.currentTimeMillis() < postAcceptCooldownUntilMs) return@postDelayed
-                try {
-                    val roots = findPackageWindowRoots(targetPkg)
-                    val activeRoot = rootInActiveWindow?.takeIf { r ->
-                        val rPkg = r.packageName?.toString() ?: ""
-                        rPkg.equals(targetPkg, ignoreCase = true) || isTargetPackage(rPkg)
-                    }
-                    val root = activeRoot ?: roots.firstOrNull() ?: return@postDelayed
-                    inspectScreenForOrderOffer(root, targetPkg, roots)
-                } catch (_: Exception) {}
-            }, waitMs)
-        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -385,22 +506,27 @@ class DisplayClarityService : AccessibilityService() {
         if (!liveHelperActive) return
         if (!liveAutoAccept && !liveAutoReject && !liveTestMode) return
 
-        var packageName: String = event.packageName?.toString()?.trim() ?: ""
-        if (packageName.isBlank()) {
-            val activePkg = try { rootInActiveWindow?.packageName?.toString()?.trim() ?: "" } catch (_: Exception) { "" }
-            packageName = if (isTargetPackage(activePkg)) activePkg else currentForegroundPackage
+        val packageName: String = event.packageName?.toString() ?: ""
+        val lowerPkg = packageName.trim().lowercase()
+        if (packageName.isNotBlank() && !lowerPkg.contains("android.systemui") && !lowerPkg.contains("inputmethod")) {
+            liveForegroundPackage = packageName
         }
-        val lowerPkg = packageName.lowercase()
 
-        if (S.blockedPkgs.any { lowerPkg.contains(it) }) {
+        // 🛡️ حظر قطعي لتطبيق واتساب: ممنوع منعاً باتاً مراقبة شاشة الواتساب أو فحص نصوصها أو السحب أو النقر عليها نهائياً
+        if (lowerPkg.contains("whatsapp") || lowerPkg == "com.whatsapp" || lowerPkg == "com.whatsapp.w4b" || lowerPkg.contains("telegram")) {
             return
         }
 
-        if (!isTargetPackage(packageName)) {
+        val isVirtualContainer = isVirtualContainerPackage(packageName)
+        if (!isTargetPackage(packageName) && !isVirtualContainer) {
             return
         }
 
         currentForegroundPackage = packageName
+        if (isVirtualContainer) {
+            lastVirtualContainerPkg = packageName
+            lastVirtualContainerSeenMs = System.currentTimeMillis()
+        }
 
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
@@ -408,24 +534,28 @@ class DisplayClarityService : AccessibilityService() {
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
             type != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
 
-        // منع استنزاف المعالج في التحديثات المتطابقة < 10ms أثناء الخمول دون إبطاء أحداث النوافذ والشجرة الفرعية
+        // منع استنزاف المعالج في التحديثات المتطابقة: تقييد خفيف تكيفي على أندرويد 7 وVPhoneOS يمنع التعليق مع بقاء الرصد لحظياً
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !isBatchGestureRunning) {
             val changeTypes = event.contentChangeTypes
             val isStructural = (changeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) != 0
-            if (!isStructural) {
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastIdleContentScanMs < 10L) return
+            val nowMs = System.currentTimeMillis()
+            if (isStructural) {
+                val minStructuralGap = if (isLegacyOrVirtualEnv) 55L else 0L
+                if (minStructuralGap > 0L && nowMs - lastStructuralContentScanMs < minStructuralGap) return
+                lastStructuralContentScanMs = nowMs
+            } else {
+                val minIdleGap = if (isLegacyOrVirtualEnv) 110L else 10L
+                if (nowMs - lastIdleContentScanMs < minIdleGap) return
                 lastIdleContentScanMs = nowMs
             }
         }
 
         val activeRoot = rootInActiveWindow?.takeIf { r ->
             val rPkg = r.packageName?.toString() ?: ""
-            rPkg.equals(packageName, ignoreCase = true) || isTargetPackage(rPkg)
+            rPkg.equals(packageName, ignoreCase = true) || isTargetOrVirtualContainerPackage(rPkg)
         }
-        val srcNode = try { event.source } catch (_: Exception) { null }
-        val root = activeRoot ?: findPackageWindowRoot(packageName) ?: srcNode ?: return
-        inspectScreenForOrderOffer(root, packageName, eventSource = srcNode)
+        val root = activeRoot ?: findPackageWindowRoot(packageName) ?: event.source ?: return
+        inspectScreenForOrderOffer(root, packageName, isVirtualContainer = isVirtualContainer)
     }
 
     private fun findPackageWindowRoots(targetPackage: String): List<AccessibilityNodeInfo> {
@@ -435,7 +565,7 @@ class DisplayClarityService : AccessibilityService() {
             for (w in allWindows) {
                 val r = w.root ?: continue
                 val pkg = r.packageName?.toString() ?: ""
-                if (pkg.equals(targetPackage, ignoreCase = true) || isTargetPackage(pkg)) {
+                if (pkg.equals(targetPackage, ignoreCase = true) || isTargetOrVirtualContainerPackage(pkg)) {
                     matched.add(w.layer to r)
                 }
             }
@@ -741,7 +871,10 @@ class DisplayClarityService : AccessibilityService() {
     /**
      * التحقق الإيجابي الصارم أن الشاشة الحالية هي شاشة عروض الطلبات فقط، وتجاهل بقية الشاشات بالكامل
      */
-    private fun isVerifiedOrdersOfferScreen(scanResult: FastScanResult): Boolean {
+    private fun isVerifiedOrdersOfferScreen(
+        scanResult: FastScanResult,
+        isVirtualContainer: Boolean = false
+    ): Boolean {
         if (scanResult.acceptCandidates.isEmpty()) return false
         // قفل قطعي عند ظهور شاشة «قيد التوصيل» النشطة (وقت القبول / تاريخ الطلب / Message the customer)
         if (scanResult.hasActiveDeliveryLock) return false
@@ -755,11 +888,25 @@ class DisplayClarityService : AccessibilityService() {
         }
 
         val hasRouteAnchors = scanResult.driverAnchors.isNotEmpty() && scanResult.storeAnchors.isNotEmpty()
+        val hasAnyDistance = scanResult.directDeliveryKm != null ||
+                scanResult.directPickupKm != null ||
+                scanResult.positionedDistances.isNotEmpty()
+
+        // داخل حاوية افتراضية (مثل VPhoneOS): تشديد إضافي يمنع التفاعل مع واجهة المحاكي أو المتجر أو الإعدادات
+        if (isVirtualContainer) {
+            val hasStrongLocateOfferSignature =
+                scanResult.hasExplicitOrderAcceptPhrase && (hasAnyDistance || hasRouteAnchors || scanResult.hasRejectOfferSignal)
+            val hasCompleteOfferCard =
+                scanResult.hasOfferAcceptKeyword &&
+                    !scanResult.hasScreenTwoStageSignal &&
+                    hasAnyDistance &&
+                    (scanResult.hasRejectOfferSignal || hasRouteAnchors || scanResult.hasOrdersOfferHeaderSignal)
+            return hasStrongLocateOfferSignature || hasCompleteOfferCard
+        }
+
         val hasOrderDistanceWithAccept = scanResult.hasOfferAcceptKeyword &&
             !scanResult.hasScreenTwoStageSignal &&
-            (scanResult.directDeliveryKm != null ||
-                scanResult.directPickupKm != null ||
-                scanResult.positionedDistances.isNotEmpty())
+            hasAnyDistance
 
         return scanResult.hasExplicitOrderAcceptPhrase ||
                 scanResult.hasRejectOfferSignal ||
@@ -799,7 +946,7 @@ class DisplayClarityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         packageName: String,
         cachedWindowRoots: List<AccessibilityNodeInfo>? = null,
-        eventSource: AccessibilityNodeInfo? = null
+        isVirtualContainer: Boolean = isVirtualContainerPackage(packageName)
     ) {
         if (isBatchGestureRunning) {
             pendingRescanAfterBatch = true
@@ -818,15 +965,9 @@ class DisplayClarityService : AccessibilityService() {
         // دورة مسح واحدة فائقة الخفة تجمع النصوص وترصد أزرار/أشرطة القبول في نفس اللحظة
         fastSinglePassTraversal(root, scanResult, displayHeight)
 
-        // في حال كانت نافذة الطلب المنبثقة (Dialog/BottomSheet/Overlay) داخل نافذة أخرى للتطبيق أو في مصدر الحدث
+        // في حال كانت نافذة الطلب المنبثقة (Dialog/BottomSheet/Overlay) داخل نافذة أخرى للتطبيق
         if (scanResult.acceptCandidates.isEmpty()) {
-            val windowRoots = (cachedWindowRoots ?: findPackageWindowRoots(packageName)).toMutableList()
-            if (eventSource != null && windowRoots.none { it == eventSource }) {
-                val esPkg = eventSource.packageName?.toString() ?: ""
-                if (esPkg.equals(packageName, ignoreCase = true) || isTargetPackage(esPkg)) {
-                    windowRoots.add(eventSource)
-                }
-            }
+            val windowRoots = cachedWindowRoots ?: findPackageWindowRoots(packageName)
             for (altWindowRoot in windowRoots) {
                 if (altWindowRoot == root) continue
                 val altScan = FastScanResult()
@@ -864,82 +1005,47 @@ class DisplayClarityService : AccessibilityService() {
             }
         }
 
-        if (scanResult.acceptCandidates.isEmpty() &&
-            !scanResult.hasActiveDeliveryLock &&
-            !scanResult.hasScreenTwoStageSignal &&
-            scanResult.rejectCandidates.isNotEmpty()
-        ) {
-            val screenW = getRealScreenSize().first.toInt()
-            val refReject = scanResult.rejectCandidates.first().bounds
-            val fallbackRoots = mutableListOf(root)
-            if (eventSource != null && fallbackRoots.none { it == eventSource }) fallbackRoots.add(eventSource)
-            for (r in fallbackRoots) {
-                val inferredSlider = findSliderCandidateBelowReject(r, refReject, screenW, displayHeight)
-                if (inferredSlider != null) {
-                    scanResult.acceptCandidates.add(inferredSlider)
-                    scanResult.hasOfferAcceptKeyword = true
-                    break
-                }
+        if (isVirtualContainer) {
+            val hasMeaningfulNodes = scanResult.texts.size >= 2 || scanResult.acceptCandidates.isNotEmpty()
+            lastVirtualContainerPkg = packageName
+            lastVirtualContainerSeenMs = now
+            lastVirtualContainerHasReadableNodes = hasMeaningfulNodes
+            if (hasMeaningfulNodes) {
+                lastVirtualContainerReadableMs = now
             }
         }
-
-        if (scanResult.acceptCandidates.isEmpty()) {
-            // إعادة مسح سريعة بعد استقرار حركة انبثاق البطاقة (Slide-in / Fade-in Animation) دون إهدار المعالج
-            if (!scanResult.hasActiveDeliveryLock && (now - lastPostAnimScheduleMs) > 160L) {
-                lastPostAnimScheduleMs = now
-                postAnimRescanJob?.cancel()
-                postAnimRescanJob = serviceScope.launch {
-                    delay(180L)
-                    if (!liveIsVipLicensed || !liveHelperActive || (!liveAutoAccept && !liveAutoReject && !liveTestMode)) return@launch
-                    if (isBatchGestureRunning || System.currentTimeMillis() < postAcceptCooldownUntilMs) return@launch
-                    try {
-                        val freshRoots = findPackageWindowRoots(packageName)
-                        val activeFresh = rootInActiveWindow?.takeIf { r ->
-                            val rPkg = r.packageName?.toString() ?: ""
-                            rPkg.equals(packageName, ignoreCase = true) || isTargetPackage(rPkg)
-                        }
-                        val freshRoot = activeFresh ?: freshRoots.firstOrNull() ?: return@launch
-                        val probe = FastScanResult()
-                        fastSinglePassTraversal(freshRoot, probe, getRealScreenSize().second.toInt())
-                        if (probe.acceptCandidates.isNotEmpty()) {
-                            inspectScreenForOrderOffer(freshRoot, packageName, freshRoots)
-                        } else {
-                            for (alt in freshRoots) {
-                                if (alt == freshRoot) continue
-                                val altProbe = FastScanResult()
-                                fastSinglePassTraversal(alt, altProbe, getRealScreenSize().second.toInt())
-                                if (altProbe.acceptCandidates.isNotEmpty()) {
-                                    inspectScreenForOrderOffer(alt, packageName, freshRoots)
-                                    break
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
-            return
-        }
-
-        postAnimRescanJob?.cancel()
 
         if (scanResult.texts.isEmpty()) return
 
         // 🛡️ بوابة شاشة الطلبات فقط: إذا لم تكن الشاشة شاشة عروض الطلبات المؤكدة، لا تتعرف عليها ولا تضغط ولا تسحب نهائياً
-        if (!isVerifiedOrdersOfferScreen(scanResult)) {
+        if (!isVerifiedOrdersOfferScreen(scanResult, isVirtualContainer)) {
             return
         }
 
+        if (isVirtualContainer) {
+            lastVirtualContainerOrderSeenMs = now
+        }
+
         val lowerPkg = packageName.lowercase()
-        var resolvedAppName = S.appNames.last()
-        val appPairs = S.appNames
-        var pairIdx = 0
-        while (pairIdx + 1 < appPairs.size) {
-            val tok = appPairs[pairIdx]
-            if (tok.isEmpty() || lowerPkg.contains(tok)) {
-                resolvedAppName = appPairs[pairIdx + 1]
-                break
-            }
-            pairIdx += 2
+        val resolvedAppName = when {
+            lowerPkg.contains("locatcc") -> "Locate CC"
+            lowerPkg.contains("locati") -> "Locate I"
+            lowerPkg.contains("locatm") -> "Locate M"
+            lowerPkg.contains("locatg") -> "Locate G"
+            lowerPkg.contains("locatf") -> "Locate F"
+            lowerPkg.contains("locate") -> "Locate Go"
+            lowerPkg.contains("vphone") || lowerPkg.contains("titan") -> "Locate Go (VPhoneOS)"
+            isVirtualContainer -> "Locate Go (محاكي)"
+            lowerPkg.contains("jahez") -> "جاهز"
+            lowerPkg.contains("hunger") -> "هنقرستيشن"
+            lowerPkg.contains("toyou") -> "تو يو"
+            lowerPkg.contains("mrsool") -> "مرسول"
+            lowerPkg.contains("ninja") -> "نينجا"
+            lowerPkg.contains("chefz") -> "ذا شفز"
+            lowerPkg.contains("saned") -> "ساند"
+            lowerPkg.contains("shgardi") -> "شقردي"
+            lowerPkg.contains("barq") -> "برق"
+            else -> "تطبيق المندوب"
         }
 
         val candidates = scanResult.acceptCandidates.sortedBy { it.bounds.centerY() }
@@ -1007,8 +1113,12 @@ class DisplayClarityService : AccessibilityService() {
                 serviceScope.launch {
                     try {
                         val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                        Log.i(
+                            "LocateGoService",
+                            "🧪 TEST MODE [$statusStr] App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
+                        )
                         DecisionLogStore.recordDecision(
-                            context = this@DisplayClarityService,
+                            context = this@LocateGoAccessibilityService,
                             deviceId = renderClient.deviceId,
                             appName = resolvedAppName,
                             storeName = storeName,
@@ -1080,11 +1190,12 @@ class DisplayClarityService : AccessibilityService() {
                 val alreadyLoggedRecently = skippedLogCache[firstSkip.dedupKey]?.let { now - it < 8_000L } == true
                 if (!alreadyLoggedRecently) {
                     skippedLogCache[firstSkip.dedupKey] = now
+                    Log.w("LocateGoService", "🚫 ORDER SKIPPED: ${firstSkip.rejectReason}")
                     serviceScope.launch {
                         try {
                             val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(firstSkip.rawTexts, firstSkip.directPayoutHint)
                             DecisionLogStore.recordDecision(
-                                context = this@DisplayClarityService,
+                                context = this@LocateGoAccessibilityService,
                                 deviceId = renderClient.deviceId,
                                 appName = resolvedAppName,
                                 storeName = storeName,
@@ -1105,8 +1216,8 @@ class DisplayClarityService : AccessibilityService() {
                                 payoutSar = idAndPayout.second,
                                 orderId = idAndPayout.first,
                                 customerDistrict = customerDistrict,
-                                driverLat = DisplaySyncService.currentLatitude,
-                                driverLng = DisplaySyncService.currentLongitude,
+                                driverLat = LocationTrackingService.currentLatitude,
+                                driverLng = LocationTrackingService.currentLongitude,
                                 pickupDistanceKm = firstSkip.evalPickupKm,
                                 deliveryDistanceKm = firstSkip.evalDeliveryKm
                             )
@@ -1121,6 +1232,7 @@ class DisplayClarityService : AccessibilityService() {
         pendingRescanAfterBatch = false
         cooldownResumePackage = resumePkg
         postAcceptCooldownUntilMs = System.currentTimeMillis() + POST_ACCEPT_COOLDOWN_MS
+        Log.i("LocateGoService", "⏸️ Post-accept 5s cooldown started (${POST_ACCEPT_COOLDOWN_MS}ms pause).")
 
         cooldownRescanJob?.cancel()
         cooldownRescanJob = serviceScope.launch {
@@ -1130,9 +1242,10 @@ class DisplayClarityService : AccessibilityService() {
             if (!liveHelperActive || (!liveAutoAccept && !liveAutoReject && !liveTestMode)) return@launch
             try {
                 val freshRoots = findPackageWindowRoots(targetPkg)
-                val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
+                val activeFresh = rootInActiveWindow?.takeIf { isTargetOrVirtualContainerPackage(it.packageName?.toString()) }
                 val freshRoot = activeFresh ?: freshRoots.firstOrNull()
                 if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
+                    Log.i("LocateGoService", "▶️ Post-accept 5s cooldown finished — resuming offer scan.")
                     inspectScreenForOrderOffer(freshRoot, targetPkg, freshRoots)
                 }
             } catch (_: Exception) {}
@@ -1176,115 +1289,78 @@ class DisplayClarityService : AccessibilityService() {
 
         val cx = bounds.centerX().toFloat().coerceIn(2f, screenWidth - 2f)
         val cy = bounds.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
-        val (tapPath, tapDurationMs) = buildOrganicTapPath(cx, cy, screenWidth, screenHeight)
+        val tapPath = Path().apply {
+            moveTo(cx, cy)
+            lineTo(cx, cy)
+        }
         val tapGesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
+            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
             .build()
 
         val watchdog = Runnable {
             isBatchGestureRunning = false
         }
-        mainHandler.postDelayed(watchdog, 450L)
-
-        val onRejectCompleted = {
-            mainHandler.removeCallbacks(watchdog)
-            isBatchGestureRunning = false
-            notifyDriverRejectedAsync()
-
-            serviceScope.launch {
-                try {
-                    val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
-                    val reason = "${card.rejectReason ?: "تجاوز الحد الأقصى"} — تم الرفض التلقائي"
-                    DecisionLogStore.recordDecision(
-                        context = this@DisplayClarityService,
-                        deviceId = renderClient.deviceId,
-                        appName = resolvedAppName,
-                        storeName = storeName,
-                        customerDistrict = customerDistrict,
-                        pickupDistanceKm = card.evalPickupKm,
-                        deliveryDistanceKm = card.evalDeliveryKm,
-                        distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                        payoutSar = idAndPayout.second,
-                        status = "rejected",
-                        actionMode = "auto_rejected",
-                        rejectionReason = reason,
-                        autoAccepted = false
-                    )
-                    renderClient.evaluateOrder(
-                        appName = resolvedAppName,
-                        storeName = storeName,
-                        distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                        payoutSar = idAndPayout.second,
-                        orderId = idAndPayout.first,
-                        customerDistrict = customerDistrict,
-                        driverLat = DisplaySyncService.currentLatitude,
-                        driverLng = DisplaySyncService.currentLongitude,
-                        pickupDistanceKm = card.evalPickupKm,
-                        deliveryDistanceKm = card.evalDeliveryKm
-                    )
-                } catch (_: Exception) {}
-            }
-
-            if (pendingRescanAfterBatch) {
-                val rescanPkg = pendingRescanPackage.ifBlank { packageName }
-                pendingRescanAfterBatch = false
-                mainHandler.postDelayed({
-                    try {
-                        val freshRoots = findPackageWindowRoots(rescanPkg)
-                        val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
-                        val freshRoot = activeFresh ?: freshRoots.firstOrNull()
-                        if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
-                            inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
-                        }
-                    } catch (_: Exception) {}
-                }, 12L)
-            }
-        }
-
-        val preferShell = (liveShizukuEnabled && ShellInputController.isShizukuAuthorized()) ||
-            (liveRootModeEnabled && ShellInputController.isRootBinaryPresent())
-
-        if (preferShell) {
-            serviceScope.launch {
-                val shellOk = ShellInputController.tryInjectTap(
-                    context = applicationContext,
-                    useShizuku = liveShizukuEnabled,
-                    useRoot = liveRootModeEnabled,
-                    x = cx.toInt(),
-                    y = cy.toInt()
-                )
-                mainHandler.post {
-                    if (shellOk) {
-                        onRejectCompleted()
-                    } else {
-                        val dispatchedFallback = try {
-                            dispatchGesture(tapGesture, object : GestureResultCallback() {
-                                override fun onCompleted(gestureDescription: GestureDescription?) {
-                                    onRejectCompleted()
-                                }
-
-                                override fun onCancelled(gestureDescription: GestureDescription?) {
-                                    mainHandler.removeCallbacks(watchdog)
-                                    isBatchGestureRunning = false
-                                }
-                            }, null)
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (!dispatchedFallback) {
-                            mainHandler.removeCallbacks(watchdog)
-                            isBatchGestureRunning = false
-                        }
-                    }
-                }
-            }
-            return
-        }
+        mainHandler.postDelayed(watchdog, 85L)
 
         val dispatched = try {
             dispatchGesture(tapGesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    onRejectCompleted()
+                    mainHandler.removeCallbacks(watchdog)
+                    isBatchGestureRunning = false
+                    notifyDriverRejectedAsync()
+
+                    serviceScope.launch {
+                        try {
+                            val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                            val reason = "${card.rejectReason ?: "تجاوز الحد الأقصى"} — تم الرفض التلقائي"
+                            Log.i(
+                                "LocateGoService",
+                                "🚫⚡ HYPER AUTO-REJECTED App='$resolvedAppName' Store='$storeName' | Pickup=${card.evalPickupKm} | Delivery=${card.evalDeliveryKm}"
+                            )
+                            DecisionLogStore.recordDecision(
+                                context = this@LocateGoAccessibilityService,
+                                deviceId = renderClient.deviceId,
+                                appName = resolvedAppName,
+                                storeName = storeName,
+                                customerDistrict = customerDistrict,
+                                pickupDistanceKm = card.evalPickupKm,
+                                deliveryDistanceKm = card.evalDeliveryKm,
+                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                payoutSar = idAndPayout.second,
+                                status = "rejected",
+                                actionMode = "auto_rejected",
+                                rejectionReason = reason,
+                                autoAccepted = false
+                            )
+                            renderClient.evaluateOrder(
+                                appName = resolvedAppName,
+                                storeName = storeName,
+                                distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                payoutSar = idAndPayout.second,
+                                orderId = idAndPayout.first,
+                                customerDistrict = customerDistrict,
+                                driverLat = LocationTrackingService.currentLatitude,
+                                driverLng = LocationTrackingService.currentLongitude,
+                                pickupDistanceKm = card.evalPickupKm,
+                                deliveryDistanceKm = card.evalDeliveryKm
+                            )
+                        } catch (_: Exception) {}
+                    }
+
+                    if (pendingRescanAfterBatch) {
+                        val rescanPkg = pendingRescanPackage.ifBlank { packageName }
+                        pendingRescanAfterBatch = false
+                        mainHandler.postDelayed({
+                            try {
+                                val freshRoots = findPackageWindowRoots(rescanPkg)
+                                val activeFresh = rootInActiveWindow?.takeIf { isTargetOrVirtualContainerPackage(it.packageName?.toString()) }
+                                val freshRoot = activeFresh ?: freshRoots.firstOrNull()
+                                if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
+                                    inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
+                                }
+                            } catch (_: Exception) {}
+                        }, 12L)
+                    }
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1318,7 +1394,7 @@ class DisplayClarityService : AccessibilityService() {
                 pendingRescanAfterBatch = false
                 try {
                     val freshRoots = findPackageWindowRoots(rescanPkg)
-                    val activeFresh = rootInActiveWindow?.takeIf { isTargetPackage(it.packageName?.toString()) }
+                    val activeFresh = rootInActiveWindow?.takeIf { isTargetOrVirtualContainerPackage(it.packageName?.toString()) }
                     val freshRoot = activeFresh ?: freshRoots.firstOrNull()
                     if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
                         inspectScreenForOrderOffer(freshRoot, rescanPkg, freshRoots)
@@ -1338,193 +1414,136 @@ class DisplayClarityService : AccessibilityService() {
         }
 
         val retryAttempt = failedSwipeCountCache[card.dedupKey] ?: 0
-        val plan = buildFastAcceptPlan(
+        val built = buildFastAcceptGestureWithMeta(
             node = cand.node,
             isSlider = cand.isSlider,
             preBounds = cand.bounds,
             retryAttempt = retryAttempt
         )
-        if (plan == null) {
+        if (built == null) {
             failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
             processedOrdersCache.remove(card.dedupKey)
             dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
             return
         }
 
-        val gesture = plan.gesture
-        val gestureMs = plan.durationMs
-        val usedPreferRtl = plan.preferRtl
+        val (gesture, gestureMs, usedPreferRtl) = built
         val watchdog = Runnable {
             if (isBatchGestureRunning) {
                 isBatchGestureRunning = false
             }
         }
-        mainHandler.postDelayed(watchdog, gestureMs + 750L)
-
-        val onAcceptDispatched: () -> Unit = {
-            mainHandler.removeCallbacks(watchdog)
-
-            // التحقق الفعلي بعد 180ms: هل تحول التطبيق لواجهة «قيد التوصيل» أو اختفى الشريط/انزاح عن الشاشة؟
-            mainHandler.postDelayed({
-                val stageTwoVisible = isStageTwoActiveOnScreen()
-                val stillUntouchedOnOfferScreen = if (stageTwoVisible) {
-                    false
-                } else {
-                    try {
-                        val (scrW, _) = getRealScreenSize()
-                        val liveBounds = Rect()
-                        val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
-                        if (alive) {
-                            cand.node.getBoundsInScreen(liveBounds)
-                            val onHorizontalScreen = liveBounds.centerX() in (scrW * 0.10f).toInt()..(scrW * 0.90f).toInt()
-                            val sameVerticalRow = kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
-                            !liveBounds.isEmpty && onHorizontalScreen && sameVerticalRow
-                        } else {
-                            false
-                        }
-                    } catch (_: Exception) {
-                        false
-                    }
-                }
-
-                if (stillUntouchedOnOfferScreen) {
-                    if (!cand.isSlider) {
-                        try {
-                            var clickNode: AccessibilityNodeInfo? = cand.node
-                            var depth = 0
-                            while (clickNode != null && depth < 3) {
-                                if (clickNode.isClickable && clickNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) break
-                                clickNode = clickNode.parent
-                                depth++
-                            }
-                        } catch (_: Exception) {}
-                    }
-
-                    if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
-                        failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
-                        dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
-                        return@postDelayed
-                    }
-
-                    failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
-                    failedSwipeCountCache.remove(card.dedupKey)
-                    processedOrdersCache.remove(card.dedupKey)
-                    dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
-                    return@postDelayed
-                }
-
-                failedSwipeBackoffCache.remove(card.dedupKey)
-                failedSwipeCountCache.remove(card.dedupKey)
-                if (cand.isSlider && packageName.isNotBlank()) {
-                    packageLearnedRtl[packageName] = usedPreferRtl
-                }
-                notifyDriverAcceptedAsync()
-
-                serviceScope.launch {
-                    try {
-                        val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
-                        DecisionLogStore.recordDecision(
-                            context = this@DisplayClarityService,
-                            deviceId = renderClient.deviceId,
-                            appName = resolvedAppName,
-                            storeName = storeName,
-                            customerDistrict = customerDistrict,
-                            pickupDistanceKm = card.evalPickupKm,
-                            deliveryDistanceKm = card.evalDeliveryKm,
-                            distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                            payoutSar = idAndPayout.second,
-                            status = "accepted",
-                            actionMode = "auto_accepted",
-                            rejectionReason = null,
-                            autoAccepted = true
-                        )
-                        renderClient.evaluateOrder(
-                            appName = resolvedAppName,
-                            storeName = storeName,
-                            distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
-                            payoutSar = idAndPayout.second,
-                            orderId = idAndPayout.first,
-                            customerDistrict = customerDistrict,
-                            driverLat = DisplaySyncService.currentLatitude,
-                            driverLng = DisplaySyncService.currentLongitude,
-                            pickupDistanceKm = card.evalPickupKm,
-                            deliveryDistanceKm = card.evalDeliveryKm
-                        )
-                    } catch (_: Exception) {}
-                }
-
-                if (!stageTwoVisible && index + 1 < matchingBatch.size) {
-                    dispatchInstantAcceptChain(matchingBatch, index + 1, true, packageName, resolvedAppName)
-                } else {
-                    isBatchGestureRunning = false
-                    startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
-                }
-            }, 180L)
-        }
-
-        val preferShell = (liveShizukuEnabled && ShellInputController.isShizukuAuthorized()) ||
-            (liveRootModeEnabled && ShellInputController.isRootBinaryPresent())
-
-        if (preferShell) {
-            serviceScope.launch {
-                val shellOk = if (plan.isSlider) {
-                    ShellInputController.tryInjectSwipe(
-                        context = applicationContext,
-                        useShizuku = liveShizukuEnabled,
-                        useRoot = liveRootModeEnabled,
-                        x1 = plan.startX.toInt(),
-                        y1 = plan.startY.toInt(),
-                        x2 = plan.endX.toInt(),
-                        y2 = plan.endY.toInt(),
-                        durationMs = gestureMs.toInt()
-                    )
-                } else {
-                    ShellInputController.tryInjectTap(
-                        context = applicationContext,
-                        useShizuku = liveShizukuEnabled,
-                        useRoot = liveRootModeEnabled,
-                        x = plan.startX.toInt(),
-                        y = plan.startY.toInt()
-                    )
-                }
-                mainHandler.post {
-                    if (shellOk) {
-                        onAcceptDispatched()
-                    } else {
-                        val dispatchedFallback = try {
-                            dispatchGesture(gesture, object : GestureResultCallback() {
-                                override fun onCompleted(gestureDescription: GestureDescription?) {
-                                    onAcceptDispatched()
-                                }
-
-                                override fun onCancelled(gestureDescription: GestureDescription?) {
-                                    mainHandler.removeCallbacks(watchdog)
-                                    failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
-                                    failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
-                                    processedOrdersCache.remove(card.dedupKey)
-                                    dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
-                                }
-                            }, null)
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (!dispatchedFallback) {
-                            mainHandler.removeCallbacks(watchdog)
-                            failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
-                            failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
-                            processedOrdersCache.remove(card.dedupKey)
-                            dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
-                        }
-                    }
-                }
-            }
-            return
-        }
+        mainHandler.postDelayed(watchdog, gestureMs + 140L)
 
         val dispatched = try {
             dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    onAcceptDispatched()
+                    mainHandler.removeCallbacks(watchdog)
+
+                    // التحقق الفعلي بعد 140ms: هل تحول التطبيق لواجهة «قيد التوصيل» أو اختفى الشريط/انزاح عن الشاشة؟
+                    mainHandler.postDelayed({
+                        val stageTwoVisible = isStageTwoActiveOnScreen()
+                        val stillUntouchedOnOfferScreen = if (stageTwoVisible) {
+                            false
+                        } else {
+                            try {
+                                val (scrW, _) = getRealScreenSize()
+                                val liveBounds = Rect()
+                                val alive = cand.node.refresh() && cand.node.isVisibleToUser && cand.node.isEnabled
+                                if (alive) {
+                                    cand.node.getBoundsInScreen(liveBounds)
+                                    val onHorizontalScreen = liveBounds.centerX() in (scrW * 0.10f).toInt()..(scrW * 0.90f).toInt()
+                                    val sameVerticalRow = kotlin.math.abs(liveBounds.centerY() - cand.bounds.centerY()) < dpPx(28f)
+                                    !liveBounds.isEmpty && onHorizontalScreen && sameVerticalRow
+                                } else {
+                                    false
+                                }
+                            } catch (_: Exception) {
+                                false
+                            }
+                        }
+
+                        if (stillUntouchedOnOfferScreen) {
+                            // إذا لم تتجاوب البطاقة بعد النقر المباشر، نجرب ACTION_CLICK فوراً
+                            if (!cand.isSlider) {
+                                try {
+                                    var clickNode: AccessibilityNodeInfo? = cand.node
+                                    var depth = 0
+                                    while (clickNode != null && depth < 3) {
+                                        if (clickNode.isClickable && clickNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) break
+                                        clickNode = clickNode.parent
+                                        depth++
+                                    }
+                                } catch (_: Exception) {}
+                            }
+
+                            if (retryAttempt < 2 && liveIsVipLicensed && liveHelperActive && liveAutoAccept) {
+                                failedSwipeCountCache[card.dedupKey] = retryAttempt + 1
+                                Log.w("LocateGoService", "⚠️ Swipe/Tap did not transition to active delivery — instant self-heal retry #${retryAttempt + 1} (RTL=$usedPreferRtl)")
+                                dispatchInstantAcceptChain(matchingBatch, index, anyAcceptedSoFar, packageName, resolvedAppName)
+                                return@postDelayed
+                            }
+
+                            // فشل فعلي بعد المحاولات: لا تصدر صوت قبول ولا تسجل قبولاً وهمياً ولا تقفل 5 ثوانٍ
+                            failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
+                            failedSwipeCountCache.remove(card.dedupKey)
+                            processedOrdersCache.remove(card.dedupKey)
+                            dispatchInstantAcceptChain(matchingBatch, index + 1, anyAcceptedSoFar, packageName, resolvedAppName)
+                            return@postDelayed
+                        }
+
+                        // تم القبول المؤكد (ظهر تبويب قيد التوصيل أو اختفى شريط العرض)
+                        failedSwipeBackoffCache.remove(card.dedupKey)
+                        failedSwipeCountCache.remove(card.dedupKey)
+                        if (cand.isSlider && packageName.isNotBlank()) {
+                            packageLearnedRtl[packageName] = usedPreferRtl
+                        }
+                        notifyDriverAcceptedAsync()
+
+                        serviceScope.launch {
+                            try {
+                                val (storeName, customerDistrict, idAndPayout) = resolveOrderMetadata(card.rawTexts, card.directPayoutHint)
+                                Log.i(
+                                    "LocateGoService",
+                                    "✅✅ CONFIRMED AUTO-ACCEPTED [${index + 1}/${matchingBatch.size}] [Stage2=$stageTwoVisible | Speed=${gestureMs}ms | RTL=$usedPreferRtl] App='$resolvedAppName' Store='$storeName' | Pickup: ${card.evalPickupKm ?: "N/A"} km | Delivery: ${card.evalDeliveryKm ?: card.targetEvaluationDistanceKm} km"
+                                )
+                                DecisionLogStore.recordDecision(
+                                    context = this@LocateGoAccessibilityService,
+                                    deviceId = renderClient.deviceId,
+                                    appName = resolvedAppName,
+                                    storeName = storeName,
+                                    customerDistrict = customerDistrict,
+                                    pickupDistanceKm = card.evalPickupKm,
+                                    deliveryDistanceKm = card.evalDeliveryKm,
+                                    distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                    payoutSar = idAndPayout.second,
+                                    status = "accepted",
+                                    actionMode = "auto_accepted",
+                                    rejectionReason = null,
+                                    autoAccepted = true
+                                )
+                                renderClient.evaluateOrder(
+                                    appName = resolvedAppName,
+                                    storeName = storeName,
+                                    distanceKm = card.evalDeliveryKm ?: card.targetEvaluationDistanceKm,
+                                    payoutSar = idAndPayout.second,
+                                    orderId = idAndPayout.first,
+                                    customerDistrict = customerDistrict,
+                                    driverLat = LocationTrackingService.currentLatitude,
+                                    driverLng = LocationTrackingService.currentLongitude,
+                                    pickupDistanceKm = card.evalPickupKm,
+                                    deliveryDistanceKm = card.evalDeliveryKm
+                                )
+                            } catch (_: Exception) {}
+                        }
+
+                        if (!stageTwoVisible && index + 1 < matchingBatch.size) {
+                            dispatchInstantAcceptChain(matchingBatch, index + 1, true, packageName, resolvedAppName)
+                        } else {
+                            isBatchGestureRunning = false
+                            startPostAcceptCooldown(pendingRescanPackage.ifBlank { packageName })
+                        }
+                    }, 140L)
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1549,8 +1568,14 @@ class DisplayClarityService : AccessibilityService() {
     }
 
     private fun isStageTwoActiveOnScreen(): Boolean {
-        val activeRoot = rootInActiveWindow ?: return false
-        for (key in S.stageTwoKeys) {
+        val activeRoot = rootInActiveWindow?.takeIf {
+            isTargetOrVirtualContainerPackage(it.packageName?.toString())
+        } ?: findPackageWindowRoot(currentForegroundPackage) ?: return false
+        val stageTwoKeys = arrayOf(
+            "وقت القبول", "Message the customer", "تاريخ الطلب", "وقت الطلب",
+            "على وشك الوصول", "وصلت للمطعم", "وصلت للمتجر", "تم الاستلام", "بدء التوصيل"
+        )
+        for (key in stageTwoKeys) {
             val found = try { activeRoot.findAccessibilityNodeInfosByText(key) } catch (_: Exception) { null }
             if (!found.isNullOrEmpty() && found.any { it.isVisibleToUser }) {
                 return true
@@ -1578,7 +1603,8 @@ class DisplayClarityService : AccessibilityService() {
         collectButtons: Boolean = true,
         depth: Int = 0
     ) {
-        if (node == null || depth > 64) return
+        val maxDepth = if (isLegacyOrVirtualEnv) 26 else 38
+        if (node == null || depth > maxDepth) return
 
         val nodeClass = node.className?.toString()?.lowercase() ?: ""
         if (nodeClass.contains("mapview")) {
@@ -1602,22 +1628,21 @@ class DisplayClarityService : AccessibilityService() {
         // 1. فحص ورصد جميع أزرار القبول/الرفض أو أشرطة السحب الخاصة بالعرض الأول فقط
         if (collectButtons && node.isVisibleToUser) {
             val lowerStr = rawContent?.lowercase() ?: ""
-            val matchStr = if (lowerStr.isNotEmpty()) normalizeForMatch(lowerStr) else ""
-            val isForbiddenAcceptBtn = FORBIDDEN_ACCEPT_BUTTON_KEYWORDS.any { lowerStr.contains(it) || matchStr.contains(it) || viewId.contains(it) }
-            if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
+            val isForbiddenAcceptBtn = FORBIDDEN_ACCEPT_BUTTON_KEYWORDS.any { lowerStr.contains(it) || viewId.contains(it) }
+            if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) }) {
                 result.hasScreenTwoStageSignal = true
             }
 
             // رصد زر رفض العرض الصريح (ممنوع تماماً تطابقه مع إلغاء الطلب أو أزرار الشاشة الثانية)
             val isExplicitRejectBtn = !isForbiddenAcceptBtn && (
-                matchStr == "رفض" ||
-                matchStr == "تجاهل" ||
-                matchStr == "reject" ||
-                matchStr == "decline" ||
-                matchStr == "dismiss" ||
-                matchStr.contains("رفض الطلب") ||
-                matchStr.contains("reject order") ||
-                matchStr.contains("decline order") ||
+                lowerStr == "رفض" ||
+                lowerStr == "تجاهل" ||
+                lowerStr == "reject" ||
+                lowerStr == "decline" ||
+                lowerStr == "dismiss" ||
+                lowerStr.contains("رفض الطلب") ||
+                lowerStr.contains("reject order") ||
+                lowerStr.contains("decline order") ||
                 viewId.endsWith("reject") ||
                 viewId.endsWith("btn_reject") ||
                 viewId.endsWith("button_reject") ||
@@ -1641,22 +1666,12 @@ class DisplayClarityService : AccessibilityService() {
             }
 
             val isAcceptId = ACCEPT_VIEW_IDS.any { viewId.endsWith(it) || viewId.contains(it) }
-            val isGenericSliderViewId = !isAcceptId &&
-                (viewId.contains("slide") || viewId.contains("swipe") || viewId.contains("slider")) &&
-                !viewId.contains("refresh") &&
-                !viewId.contains("pager") &&
-                !viewId.contains("carousel") &&
-                !viewId.contains("banner") &&
-                !viewId.contains("tab")
-            val isAcceptKeyword = rawContent != null && ALL_ACCEPT_KEYWORDS.any { kw ->
-                rawContent.contains(kw, ignoreCase = true) || matchStr.contains(kw)
-            }
+            val isAcceptKeyword = rawContent != null && ALL_ACCEPT_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }
 
-            if (!isForbiddenAcceptBtn && !isExplicitRejectBtn && (isAcceptId || isGenericSliderViewId || isAcceptKeyword)) {
+            if (!isForbiddenAcceptBtn && !isExplicitRejectBtn && (isAcceptId || isAcceptKeyword)) {
                 val isBlacklisted = lowerStr.contains("reject") ||
                         lowerStr.contains("رفض") ||
                         lowerStr.contains("إلغاء") ||
-                        matchStr.contains("الغاء") ||
                         lowerStr.contains("تجاهل") ||
                         lowerStr.contains("خروج") ||
                         lowerStr.contains("رجوع") ||
@@ -1674,34 +1689,27 @@ class DisplayClarityService : AccessibilityService() {
                 if (!isBlacklisted) {
                     val nodeBounds = Rect()
                     node.getBoundsInScreen(nodeBounds)
-                    val passesGeometry = if (isGenericSliderViewId && !isAcceptKeyword) {
-                        nodeBounds.width() >= (cachedScreenWidth * 0.48f).toInt() &&
-                            nodeBounds.height() in dpPx(32f).toInt()..dpPx(105f).toInt()
-                    } else {
-                        !nodeBounds.isEmpty && nodeBounds.width() > 24 && nodeBounds.height() > 16
-                    }
-                    if (passesGeometry) {
+                    if (!nodeBounds.isEmpty && nodeBounds.width() > 24 && nodeBounds.height() > 16) {
                         val isOverlappingExisting = result.acceptCandidates.any { existing ->
                             kotlin.math.abs(existing.bounds.centerY() - nodeBounds.centerY()) < 42 &&
                                 kotlin.math.abs(existing.bounds.centerX() - nodeBounds.centerX()) < 350
                         }
                         if (!isOverlappingExisting) {
                             val hasExplicitSliderSignal =
-                                (rawContent != null && ACCEPT_SLIDER_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }) ||
+                                (rawContent != null && ACCEPT_SLIDER_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }) ||
                                         viewId.contains("slide") ||
                                         viewId.contains("swipe") ||
                                         viewId.contains("drag") ||
                                         viewId.contains("seek")
                             val hasExplicitButtonSignal =
-                                rawContent != null && ACCEPT_DIRECT_BUTTON_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }
+                                rawContent != null && ACCEPT_DIRECT_BUTTON_KEYWORDS.any { rawContent.contains(it, ignoreCase = true) }
                             val isSliderNode = hasExplicitSliderSignal ||
-                                    isGenericSliderViewId ||
                                     (!hasExplicitButtonSignal && !node.isClickable && nodeBounds.width() > nodeBounds.height() * 3.4f)
-                            if (hasExplicitSliderSignal || hasExplicitButtonSignal || isAcceptId || isGenericSliderViewId) {
+                            if (hasExplicitSliderSignal || hasExplicitButtonSignal || isAcceptId) {
                                 result.hasOfferAcceptKeyword = true
                             }
                             val hasStrictOfferPhrase =
-                                (rawContent != null && EXPLICIT_ORDER_ACCEPT_PHRASES.any { rawContent.contains(it, ignoreCase = true) || matchStr.contains(it) }) ||
+                                (rawContent != null && EXPLICIT_ORDER_ACCEPT_PHRASES.any { rawContent.contains(it, ignoreCase = true) }) ||
                                         EXPLICIT_ACCEPT_VIEW_IDS.any { viewId.endsWith(it) || viewId.contains(it) }
                             if (hasStrictOfferPhrase) {
                                 result.hasExplicitOrderAcceptPhrase = true
@@ -1716,15 +1724,14 @@ class DisplayClarityService : AccessibilityService() {
         // 2. إضافة النص المؤهل وتجنب استدعاء IPC مكلف (getBoundsInScreen) إلا لعقد المسافات والروابط
         if (rawContent != null && rawContent.length in 2..1500) {
             val lowerStr = rawContent.lowercase()
-            val matchStr = normalizeForMatch(lowerStr)
-            if (matchStr == "رفض" || matchStr == "reject" || matchStr.contains("رفض الطلب") || matchStr.contains("decline") || matchStr == "تجاهل") {
+            if (lowerStr == "رفض" || lowerStr == "reject" || lowerStr.contains("رفض الطلب") || lowerStr.contains("decline") || lowerStr == "تجاهل") {
                 result.hasRejectOfferSignal = true
-            } else if (!result.hasOrdersOfferHeaderSignal && OFFER_SCREEN_HEADER_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
+            } else if (!result.hasOrdersOfferHeaderSignal && OFFER_SCREEN_HEADER_SIGNALS.any { lowerStr.contains(it) }) {
                 result.hasOrdersOfferHeaderSignal = true
-            } else if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
+            } else if (!result.hasScreenTwoStageSignal && NON_OFFER_SCREEN_SIGNALS.any { lowerStr.contains(it) }) {
                 result.hasScreenTwoStageSignal = true
             }
-            if (!result.hasActiveDeliveryLock && ACTIVE_DELIVERY_LOCK_SIGNALS.any { lowerStr.contains(it) || matchStr.contains(it) }) {
+            if (!result.hasActiveDeliveryLock && ACTIVE_DELIVERY_LOCK_SIGNALS.any { lowerStr.contains(it) }) {
                 result.hasActiveDeliveryLock = true
                 result.hasScreenTwoStageSignal = true
             }
@@ -1736,9 +1743,7 @@ class DisplayClarityService : AccessibilityService() {
                 result.texts.add(normalizedContent)
 
                 val hasDistUnit = hasDigits && (
-                    lowerStr.contains("كم") || lowerStr.contains("ك.م") ||
-                    lowerStr.contains("km") || lowerStr.contains("k.m") ||
-                    lowerStr.contains("كيلو") ||
+                    lowerStr.contains("كم") || lowerStr.contains("km") || lowerStr.contains("كيلو") ||
                     lowerStr.contains("متر") || lowerStr.contains("meter") ||
                     shortMeterUnitRegex.containsMatchIn(normalizedContent)
                 )
@@ -1834,10 +1839,9 @@ class DisplayClarityService : AccessibilityService() {
         if (scan.positionedDistances.size < 2 || dX == sX) return
 
         val anchorY = scan.storeAnchorY ?: scan.driverAnchorY
-        val rowBandTolerancePx = dpPx(85f).toInt()
         val rowDistances = if (anchorY != null) {
             val nearby = scan.positionedDistances.filter { (_, y, _) ->
-                kotlin.math.abs(y - anchorY) <= rowBandTolerancePx
+                kotlin.math.abs(y - anchorY) <= 180
             }
             if (nearby.size >= 2) nearby else scan.positionedDistances
         } else {
@@ -1887,71 +1891,6 @@ class DisplayClarityService : AccessibilityService() {
     }
 
     /**
-     * بحث هندسي احتياطي عن شريط السحب أسفل زر الرفض إذا رُسم نص الشريط عبر Canvas أو تغيّر معرّف العنصر
-     */
-    private fun findSliderCandidateBelowReject(
-        root: AccessibilityNodeInfo,
-        rejectBounds: Rect,
-        screenWidth: Int,
-        screenHeight: Int
-    ): AcceptCandidate? {
-        val minWidth = (screenWidth * 0.52f).toInt()
-        val minHeight = dpPx(34f).toInt()
-        val maxHeight = dpPx(102f).toInt()
-        val minTop = rejectBounds.bottom - dpPx(14f).toInt()
-        val maxTop = (rejectBounds.bottom + dpPx(170f).toInt()).coerceAtMost(screenHeight - minHeight)
-        var bestNode: AccessibilityNodeInfo? = null
-        var bestBounds: Rect? = null
-        var bestScore = Int.MAX_VALUE
-
-        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 64) return
-            if (depth > 0 && !n.isVisibleToUser) return
-            val cls = n.className?.toString()?.lowercase() ?: ""
-            if (cls.contains("mapview")) return
-
-            val b = Rect()
-            n.getBoundsInScreen(b)
-            val isScrollContainer = cls.contains("recyclerview") ||
-                cls.contains("listview") ||
-                cls.contains("scrollview") ||
-                cls.contains("gridview") ||
-                cls.contains("viewpager")
-
-            if (!isScrollContainer &&
-                !b.isEmpty &&
-                b.width() >= minWidth &&
-                b.height() in minHeight..maxHeight &&
-                b.top in minTop..maxTop &&
-                !b.contains(rejectBounds.centerX(), rejectBounds.centerY()) &&
-                !containsForbiddenControl(n)
-            ) {
-                val txt = n.text?.toString()?.lowercase() ?: ""
-                val vid = n.viewIdResourceName?.lowercase() ?: ""
-                val forbidden = FORBIDDEN_ACCEPT_BUTTON_KEYWORDS.any { txt.contains(it) || vid.contains(it) }
-                if (!forbidden) {
-                    val gapScore = kotlin.math.abs(b.top - rejectBounds.bottom) + kotlin.math.abs(b.height() - dpPx(54f).toInt())
-                    if (gapScore < bestScore) {
-                        bestScore = gapScore
-                        bestNode = n
-                        bestBounds = Rect(b)
-                    }
-                }
-            }
-
-            val count = n.childCount
-            for (i in 0 until count) {
-                walk(n.getChild(i), depth + 1)
-            }
-        }
-
-        walk(root, 0)
-        val foundNode = bestNode ?: return null
-        val foundBounds = bestBounds ?: return null
-        return AcceptCandidate(foundNode, foundBounds, isSlider = true)
-    }
-
-    /**
      * تحديد موضع وحدود مقبض شريط السحب بدقة (هل يبدأ من اليمين أم اليسار + مستطيله الفعلي للبدء من مركزه مباشرة)
      */
     private fun findSliderThumbInfo(container: AccessibilityNodeInfo, containerBounds: Rect): Pair<Boolean?, Rect?> {
@@ -1963,9 +1902,8 @@ class DisplayClarityService : AccessibilityService() {
         var rightThumbRect: Rect? = null
         var leftThumbRect: Rect? = null
 
-        val minThumbHeight = (containerBounds.height() * 0.22f).toInt().coerceAtLeast(dpPx(12f).toInt())
-        val minThumbWidth = dpPx(12f).toInt().coerceAtLeast(10)
-        val sideThreshold = (containerBounds.width() * 0.14f).toInt().coerceAtLeast(dpPx(24f).toInt())
+        val minThumbHeight = (containerBounds.height() * 0.42f).toInt().coerceAtLeast(dpPx(18f).toInt())
+        val minThumbWidth = dpPx(20f).toInt().coerceAtLeast(18)
 
         fun inspectChildren(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 4) return
@@ -1981,14 +1919,8 @@ class DisplayClarityService : AccessibilityService() {
                 val cb = Rect()
                 child.getBoundsInScreen(cb)
                 val onSameSliderRow = cb.centerY() in minY..maxY && cb.height() in minThumbHeight..maxThumbHeight
-                val isCompactSideCircle = !hasBlockingText &&
-                    cb.width() in minThumbWidth..maxThumbSize &&
-                    cb.height() in minThumbHeight..maxThumbHeight &&
-                    kotlin.math.abs(cb.width() - cb.height()) <= dpPx(18f).toInt() &&
-                    kotlin.math.abs(cb.centerX() - centerX) > sideThreshold
                 val isIconOrThumb = !hasBlockingText && (
                     isArrowText ||
-                    isCompactSideCircle ||
                     cls.contains("image") ||
                     cls.contains("thumb") ||
                     cls.contains("icon") ||
@@ -2000,9 +1932,9 @@ class DisplayClarityService : AccessibilityService() {
                     vid.contains("knob")
                 )
                 if (!cb.isEmpty && onSameSliderRow && isIconOrThumb && cb.width() in minThumbWidth..maxThumbSize) {
-                    if (cb.centerX() > centerX + sideThreshold && rightThumbRect == null) {
+                    if (cb.centerX() > centerX + 35 && rightThumbRect == null) {
                         rightThumbRect = Rect(cb)
-                    } else if (cb.centerX() < centerX - sideThreshold && leftThumbRect == null) {
+                    } else if (cb.centerX() < centerX - 35 && leftThumbRect == null) {
                         leftThumbRect = Rect(cb)
                     }
                 }
@@ -2036,56 +1968,35 @@ class DisplayClarityService : AccessibilityService() {
         } ?: false
     }
 
-    private data class BuiltGesturePlan(
-        val gesture: GestureDescription,
-        val durationMs: Long,
-        val preferRtl: Boolean,
-        val isSlider: Boolean,
-        val startX: Float,
-        val startY: Float,
-        val endX: Float,
-        val endY: Float
-    )
-
     private fun buildFastAcceptGesture(
         node: AccessibilityNodeInfo?,
         isSlider: Boolean,
         preBounds: Rect? = null,
         flipSwipeDirection: Boolean = false
     ): Pair<GestureDescription, Long>? {
-        val res = buildFastAcceptPlan(
+        val res = buildFastAcceptGestureWithMeta(
             node = node,
             isSlider = isSlider,
             preBounds = preBounds,
             retryAttempt = if (flipSwipeDirection) 1 else 0
         ) ?: return null
-        return res.gesture to res.durationMs
+        return res.first to res.second
     }
 
+    /**
+     * بناء إيماءة السحب/النقر الحقيقية المتوافقة مع جميع الشاشات (60/90/120Hz) مع القفل الدقيق على المقبض ومنع السحب خارج الحدود
+     */
     private fun buildFastAcceptGestureWithMeta(
         node: AccessibilityNodeInfo?,
         isSlider: Boolean,
         preBounds: Rect? = null,
         retryAttempt: Int = 0
     ): Triple<GestureDescription, Long, Boolean>? {
-        val plan = buildFastAcceptPlan(node, isSlider, preBounds, retryAttempt) ?: return null
-        return Triple(plan.gesture, plan.durationMs, plan.preferRtl)
-    }
-
-    /**
-     * بناء إيماءة السحب/النقر الحقيقية المتوافقة مع جميع الشاشات (60/90/120Hz) مع القفل الدقيق على المقبض ومنع السحب خارج الحدود
-     */
-    private fun buildFastAcceptPlan(
-        node: AccessibilityNodeInfo?,
-        isSlider: Boolean,
-        preBounds: Rect? = null,
-        retryAttempt: Int = 0
-    ): BuiltGesturePlan? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         if (node == null) return null
 
         val currentPkg = currentForegroundPackage.trim().lowercase()
-        if (S.blockedPkgs.any { currentPkg.contains(it) }) {
+        if (currentPkg.contains("whatsapp") || currentPkg == "com.whatsapp" || currentPkg == "com.whatsapp.w4b" || currentPkg.contains("telegram")) {
             return null
         }
 
@@ -2141,39 +2052,56 @@ class DisplayClarityService : AccessibilityService() {
         val cx = bounds.centerX().toFloat().coerceIn(2f, screenWidth - 2f)
         var cy = bounds.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
 
+        // زر قبول مباشر: نقرة خاطفة متوافقة مع كافة الشاشات (14ms)
         if (!isSlider) {
-            val (tapPath, tapDurationMs) = buildOrganicTapPath(cx, cy, screenWidth, screenHeight)
+            val tapPath = Path().apply {
+                moveTo(cx, cy)
+                lineTo(cx, cy)
+            }
             val tapGesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
+                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
                 .build()
-            return BuiltGesturePlan(tapGesture, tapDurationMs, false, false, cx, cy, cx, cy)
+            return Triple(tapGesture, 14L, false)
         }
 
-        val trackLeft = if (bounds.width() < screenWidth * 0.72f) {
-            (screenWidth * 0.055f)
+        // شريط السحب: مسار كامل يطابق أبعاد شريط لوكيت من الدائرة الخضراء (5.5%) إلى الحافة اليمنى (93.5%)
+        // مع احترام حدود النافذة العائمة/المصغرة داخل VPhoneOS إن لم تملأ الشاشة بالكامل
+        val windowBounds = Rect()
+        try {
+            val activeWinRoot = rootInActiveWindow ?: findPackageWindowRoot(currentForegroundPackage)
+            activeWinRoot?.getBoundsInScreen(windowBounds)
+        } catch (_: Exception) {}
+        val hasCompactWindow = !windowBounds.isEmpty &&
+            windowBounds.width() in (dpPx(160f).toInt())..((screenWidth * 0.90f).toInt())
+        val refLeft = if (hasCompactWindow) windowBounds.left.toFloat() else 0f
+        val refRight = if (hasCompactWindow) windowBounds.right.toFloat() else screenWidth
+        val refWidth = (refRight - refLeft).coerceAtLeast(1f)
+
+        val trackLeft = if (bounds.width() < refWidth * 0.72f) {
+            (refLeft + refWidth * 0.055f)
         } else {
-            bounds.left.toFloat()
+            bounds.left.toFloat().coerceAtLeast(refLeft)
         }
-        val trackRight = if (bounds.width() < screenWidth * 0.72f) {
-            (screenWidth * 0.935f)
+        val trackRight = if (bounds.width() < refWidth * 0.72f) {
+            (refLeft + refWidth * 0.935f)
         } else {
-            bounds.right.toFloat()
+            bounds.right.toFloat().coerceAtMost(refRight)
         }
 
         val effectiveHeight = bounds.height().toFloat().coerceIn(dpPx(34f), dpPx(84f))
         val thumbCenterInset = (effectiveHeight * 0.50f).coerceIn(dpPx(14f), dpPx(36f))
-        val endInset = dpPx(1f).coerceIn(1f, 4f)
+        val endInset = dpPx(2f).coerceIn(2f, 8f)
         val edgeMargin = dpPx(2f).coerceIn(2f, 10f)
 
         if (trackRight <= trackLeft + dpPx(24f)) {
-            val (tapPath, tapDurationMs) = buildOrganicTapPath(cx, cy, screenWidth, screenHeight)
+            val tapPath = Path().apply { moveTo(cx, cy); lineTo(cx, cy) }
             val tapGesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, tapDurationMs))
+                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 14L))
                 .build()
-            return BuiltGesturePlan(tapGesture, tapDurationMs, false, false, cx, cy, cx, cy)
+            return Triple(tapGesture, 14L, false)
         }
 
-        val isLocateApp = currentPkg.contains(S.targetPkgTokens[1])
+        val isLocateApp = currentPkg.contains("locat") || isVirtualContainerPackage(currentForegroundPackage)
         val learnedRtl = packageLearnedRtl[currentForegroundPackage]
         val (detectedThumbOnRight, detectedThumbRect) = findSliderThumbInfo(targetContainer, bounds).let { res ->
             if (res.first != null) res
@@ -2192,12 +2120,15 @@ class DisplayClarityService : AccessibilityService() {
             isLocateApp -> false
             else -> (liveOrderCardLanguage == "ar")
         }
-        if (retryAttempt >= 1 && detectedThumbOnRight == null) {
+        // عند إعادة المحاولة الفورية: نعكس الاتجاه إذا لم يكن موضع المقبض معروفاً، أو نعطي هامش بداية أعمق
+        if (retryAttempt == 1 && detectedThumbOnRight == null) {
+            preferRtl = !preferRtl
+        } else if (retryAttempt >= 2) {
             preferRtl = !preferRtl
         }
 
-        val retryStartShift = if (retryAttempt >= 1) dpPx(8f) else 0f
-        val startX = if (detectedThumbRect != null) {
+        val retryStartShift = if (retryAttempt >= 1) dpPx(10f) else 0f
+        val startX = if (detectedThumbRect != null && retryAttempt == 0) {
             cy = detectedThumbRect.centerY().toFloat().coerceIn(2f, screenHeight - 2f)
             detectedThumbRect.centerX().toFloat().coerceIn(edgeMargin, screenWidth - edgeMargin)
         } else if (preferRtl) {
@@ -2212,48 +2143,29 @@ class DisplayClarityService : AccessibilityService() {
             (trackRight - endInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
         }
 
+        // معايرة فائقة السرعة: ~80-92ms للأجهزة الحديثة و~105-120ms لأندرويد 7/VPhoneOS لضمان عدم سقوط السحب
+        val frameMs = 1000f / cachedDisplayRefreshHz
         val strokeDurationMs = if (retryAttempt > 0) {
-            rndLong(260L, 315L)
+            if (isLegacyOrVirtualEnv) 135L else 118L
+        } else if (isLegacyOrVirtualEnv) {
+            108L
         } else {
-            rndLong(185L, 235L)
+            (frameMs * 5.2f).toLong().coerceIn(80L, 95L)
         }
 
-        val startJitterX = (startX + dpPx(rndFloat(-1.4f, 1.4f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val startJitterY = (cy + dpPx(rndFloat(-1.2f, 1.2f))).coerceIn(2f, screenHeight - 2f)
-        val endJitterX = (endX + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val endJitterY = (cy + dpPx(rndFloat(-1.0f, 1.0f))).coerceIn(2f, screenHeight - 2f)
-        val dxSpan = endJitterX - startJitterX
-        val t1 = rndFloat(0.14f, 0.22f)
-        val t2 = rndFloat(0.68f, 0.82f)
-        val arcSign1 = if (ThreadLocalRandom.current().nextBoolean()) 1f else -1f
-        val arcSign2 = if (ThreadLocalRandom.current().nextFloat() < 0.65f) -arcSign1 else arcSign1
-        val c1x = (startJitterX + dxSpan * t1).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val c1y = (startJitterY + arcSign1 * dpPx(rndFloat(0.9f, 2.2f))).coerceIn(2f, screenHeight - 2f)
-        val c2x = (startJitterX + dxSpan * t2).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val c2y = (endJitterY + arcSign2 * dpPx(rndFloat(0.6f, 1.8f))).coerceIn(2f, screenHeight - 2f)
-        val settleShift = dpPx(rndFloat(2.0f, 4.5f))
-        val settleX = if (preferRtl) (endJitterX - settleShift).coerceIn(edgeMargin, screenWidth - edgeMargin) else (endJitterX + settleShift).coerceIn(edgeMargin, screenWidth - edgeMargin)
-        val settleY = (endJitterY + dpPx(rndFloat(-0.6f, 0.6f))).coerceIn(2f, screenHeight - 2f)
-
         val swipePath = Path().apply {
-            moveTo(startJitterX, startJitterY)
-            cubicTo(c1x, c1y, c2x, c2y, endJitterX, endJitterY)
-            quadTo((endJitterX + settleX) * 0.5f, settleY, settleX, settleY)
+            moveTo(startX, cy)
+            lineTo(endX, cy)
         }
         val swipeGesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(swipePath, 0L, strokeDurationMs))
             .build()
 
-        return BuiltGesturePlan(
-            gesture = swipeGesture,
-            durationMs = strokeDurationMs,
-            preferRtl = preferRtl,
-            isSlider = true,
-            startX = startJitterX,
-            startY = startJitterY,
-            endX = settleX,
-            endY = settleY
+        Log.i(
+            "LocateGoService",
+            "⚡ Hyper Sync Swipe (${strokeDurationMs}ms @ ${cachedDisplayRefreshHz}Hz | retry=$retryAttempt): RTL=$preferRtl | ThumbLock=${detectedThumbRect != null} | X=$startX->$endX | Y=$cy"
         )
+        return Triple(swipeGesture, strokeDurationMs, preferRtl)
     }
 
     private suspend fun performAcceptSuspended(
@@ -2263,35 +2175,8 @@ class DisplayClarityService : AccessibilityService() {
         preBounds: Rect? = null
     ): Boolean {
         if (isFollowUpInBatch) delay(2L)
-        val plan = buildFastAcceptPlan(node, isSlider, preBounds) ?: return false
-        val preferShell = (liveShizukuEnabled && ShellInputController.isShizukuAuthorized()) ||
-            (liveRootModeEnabled && ShellInputController.isRootBinaryPresent())
-        if (preferShell) {
-            val shellOk = withContext(Dispatchers.IO) {
-                if (plan.isSlider) {
-                    ShellInputController.tryInjectSwipe(
-                        context = applicationContext,
-                        useShizuku = liveShizukuEnabled,
-                        useRoot = liveRootModeEnabled,
-                        x1 = plan.startX.toInt(),
-                        y1 = plan.startY.toInt(),
-                        x2 = plan.endX.toInt(),
-                        y2 = plan.endY.toInt(),
-                        durationMs = plan.durationMs.toInt()
-                    )
-                } else {
-                    ShellInputController.tryInjectTap(
-                        context = applicationContext,
-                        useShizuku = liveShizukuEnabled,
-                        useRoot = liveRootModeEnabled,
-                        x = plan.startX.toInt(),
-                        y = plan.startY.toInt()
-                    )
-                }
-            }
-            if (shellOk) return true
-        }
-        return dispatchGestureAwaitingCompletion(plan.gesture, plan.durationMs + 80L)
+        val built = buildFastAcceptGesture(node, isSlider, preBounds) ?: return false
+        return dispatchGestureAwaitingCompletion(built.first, built.second + 80L)
     }
 
     private suspend fun executeFallbackAccept(root: AccessibilityNodeInfo): Boolean {
@@ -2358,7 +2243,7 @@ class DisplayClarityService : AccessibilityService() {
             while (mm.find()) {
                 val raw = mm.group(1) ?: continue
                 raw.toDoubleOrNull()?.let { meters ->
-                    if (meters in 0.0..50000.0) {
+                    if (meters in 10.0..999.0) {
                         result.add(meters / 1000.0)
                     }
                 }
@@ -2374,7 +2259,7 @@ class DisplayClarityService : AccessibilityService() {
                 !generalDistancePattern.matcher(trimmed).find() &&
                 !payoutPattern.matcher(trimmed).find() &&
                 !orderIdPattern.matcher(trimmed).find() &&
-                !ACCEPT_BUTTON_KEYWORDS.any { trimmed.contains(it, ignoreCase = true) || normalizeForMatch(trimmed).contains(it) } &&
+                !ACCEPT_BUTTON_KEYWORDS.any { trimmed.contains(it, ignoreCase = true) } &&
                 !trimmed.contains("توصيل", true) &&
                 !trimmed.contains("طلب", true) &&
                 !trimmed.contains("رفض", true) &&
@@ -2444,15 +2329,11 @@ class DisplayClarityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (activeInstance === this) {
-            activeInstance = null
-        }
+        activeServiceRef = null
         sharedPrefsListener?.let {
-            getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+            getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 .unregisterOnSharedPreferenceChangeListener(it)
         }
-        cooldownRescanJob?.cancel()
-        postAnimRescanJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }

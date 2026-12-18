@@ -1,4 +1,4 @@
-package com.noor.textdisplay
+package com.locatego.driver
 
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -8,11 +8,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 
-class SystemStartupReceiver : BroadcastReceiver() {
+class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == "android.intent.action.MY_PACKAGE_REPLACED") {
             try {
-                val prefs = context.getSharedPreferences(S.pPrefs, Context.MODE_PRIVATE)
+                val prefs = context.getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 val isLicensed = prefs.getBoolean("is_vip_licensed", false)
                 if (!isLicensed) return
 
@@ -27,8 +27,8 @@ class SystemStartupReceiver : BroadcastReceiver() {
                     }
                 }
 
-                val serviceIntent = Intent(context, DisplaySyncService::class.java).apply {
-                    action = DisplaySyncService.ACTION_START
+                val serviceIntent = Intent(context, LocationTrackingService::class.java).apply {
+                    action = LocationTrackingService.ACTION_START
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(serviceIntent)
@@ -36,6 +36,7 @@ class SystemStartupReceiver : BroadcastReceiver() {
                     context.startService(serviceIntent)
                 }
             } catch (_: Exception) {
+                // حماية شاملة ضد قيود الخلفية في أندرويد 12-15 وواجهات الشركات الصينية
             }
         }
     }

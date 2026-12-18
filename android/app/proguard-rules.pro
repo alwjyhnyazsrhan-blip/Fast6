@@ -1,12 +1,13 @@
 # =======================================================================
-# TextDisplay - Release Obfuscation & R8/ProGuard Rules
+# Locate Go Driver - Maximum Security Obfuscation & R8/ProGuard Rules
+# Designed to defeat decompilation (JADX, Apktool, Bytecode Viewer, IDA Pro)
 # =======================================================================
 
 # -----------------------------------------------------------------------
 # 1. SAFE COMPACTION & OBFUSCATION (Compatible with all OEMs & Android 7-15+)
 # -----------------------------------------------------------------------
 -optimizationpasses 3
--renamesourcefileattribute "SourceFile"
+-renamesourcefileattribute "SecureShield"
 
 # Retain essential runtime annotations (e.g., JavascriptInterface, InnerClasses)
 -keepattributes *Annotation*,Signature,Exceptions,InnerClasses
@@ -15,6 +16,7 @@
 
 # -----------------------------------------------------------------------
 # 2. ELIMINATE SENSITIVE LOGGING CALLS FROM BYTECODE
+# Ensures decompiled APK does not contain debugging logs, URL prints, or telemetry
 # -----------------------------------------------------------------------
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
@@ -32,13 +34,15 @@
 }
 
 # -----------------------------------------------------------------------
-# 3. WEBVIEW BRIDGE PROTECTION (Obfuscate class name, keep @JavascriptInterface methods)
+# 3. WEBVIEW & NATIVE BRIDGE PROTECTION
+# Keep only the JavascriptInterface entry points required by WebView
+# Heavily obfuscate all internal implementation logic, crypto, and helpers
 # -----------------------------------------------------------------------
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 
--keep,allowobfuscation class com.noor.textdisplay.WebAppBridge {
+-keep class com.locatego.driver.LocateGoNativeBridge {
     public <init>(...);
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -52,7 +56,6 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
 -keep public class * extends android.accessibilityservice.AccessibilityService
--keep public class * extends android.service.notification.NotificationListenerService
 -keep public class * extends android.preference.Preference
 
 -keepclassmembers class * extends android.app.Activity {
@@ -96,21 +99,8 @@
 # 8. INTERNAL SECURITY & CRYPTO (Obfuscate completely!)
 # -----------------------------------------------------------------------
 # Force maximum obfuscation on internal helper classes
--keep,allowobfuscation,allowoptimization class com.noor.textdisplay.AppSecurity { *; }
--keep,allowobfuscation,allowoptimization class com.noor.textdisplay.RenderApiClient { *; }
--keep,allowobfuscation,allowoptimization class com.noor.textdisplay.DecisionLogStore { *; }
--keep,allowobfuscation,allowoptimization class com.noor.textdisplay.S { *; }
+-keep,allowobfuscation,allowoptimization class com.locatego.driver.AppSecurity { *; }
+-keep,allowobfuscation,allowoptimization class com.locatego.driver.RenderApiClient { *; }
 
-# -----------------------------------------------------------------------
-# 9. SHIZUKU NON-ROOT SHELL SERVICE & AIDL PROTECTION
-# -----------------------------------------------------------------------
--keep class rikka.shizuku.** { *; }
--keep class com.noor.textdisplay.ShellInputUserService {
-    <init>(...);
-    public <init>();
-}
--keep class * implements android.os.IInterface { *; }
--keep class * extends android.os.Binder { *; }
--keep class **$Stub { *; }
--keep class **$Stub$Proxy { *; }
-
+# ML Kit on-device OCR (bundled Latin model)
+-dontwarn com.google.mlkit.**

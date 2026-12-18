@@ -2,36 +2,36 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Network & Connectivity -->
+    <!-- 1. الشبكة والإنترنت للاتصال فائق السرعة بسيرفر Render المباشر -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Regional Display Calibration -->
+    <!-- 2. أذونات الموقع الجغرافي الدقيق لتصفية الطلبات في نطاق 2 كم -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-    <!-- Foreground Synchronization -->
+    <!-- 3. خدمات الخلفية الدائمة (Foreground Services) لضمان عدم إغلاق الأداة بواسطة النظام -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
-    <!-- Display Floating Controls -->
+    <!-- 4. النافذة العائمة فوق شاشة تطبيقات التوصيل (Overlay Pill) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Alerts & Audio Feedback -->
+    <!-- 5. التنبيهات الحسية والصوتية للمندوب فور قبول الطلب -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Startup Continuity -->
+    <!-- 6. إعادة تشغيل الخدمة تلقائياً عند إقلاع الهاتف -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Optional Non-Root ADB Shell Bridge (Shizuku) -->
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
-
+    <!-- السماح بالتثبيت على جميع الأجهزة والتابلت حتى بدون شريحة GPS مدمجة -->
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- تصريح الرؤية لأندرويد 11+ لفتح روابط واتساب وتليجرام والمتصفح بدون فشل -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -49,37 +49,44 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="tg" />
         </intent>
-        <package android:name="moe.shizuku.manager" />
+        <package android:name="com.vphonegaga.titan" />
+        <package android:name="com.vphonegaga.app" />
+        <package android:name="com.vphoneos.android" />
+        <package android:name="com.vphoneos.app" />
+        <package android:name="com.vmos.pro" />
+        <package android:name="com.x8zs.sandbox" />
+        <package android:name="com.f1player" />
     </queries>
 
     <application
-        android:allowBackup="false"
+        android:allowBackup="true"
         android:hardwareAccelerated="true"
-        android:icon="@android:drawable/ic_menu_view"
+        android:icon="@android:drawable/ic_dialog_map"
         android:label="@string/app_name"
         android:resizeableActivity="true"
-        android:roundIcon="@android:drawable/ic_menu_view"
+        android:roundIcon="@android:drawable/ic_dialog_map"
         android:supportsRtl="true"
-        android:theme="@style/Theme.TextDisplay"
+        android:theme="@style/Theme.LocateGoDriver"
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
+        <!-- واجهة التحكم الرئيسية لتطبيق Locate Go -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.TextDisplay">
+            android:theme="@style/Theme.LocateGoDriver">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <!-- خدمة إمكانية الوصول لقراءة شاشة تطبيقات التوصيل والنقر التلقائي -->
         <service
-            android:name=".DisplayClarityService"
-            android:label="@string/accessibility_service_label"
+            android:name=".LocateGoAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -90,29 +97,29 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- خدمة التتبع الجغرافي المستمر في الخلفية لحساب مسافة الـ 2 كم -->
         <service
-            android:name=".DisplaySyncService"
+            android:name=".LocationTrackingService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- خدمة النافذة العائمة فوق التطبيقات -->
         <service
-            android:name=".QuickControlService"
+            android:name=".FloatingOverlayService"
             android:enabled="true"
             android:exported="false" />
 
+        <!-- خدمة قراءة الشاشة (OCR) للبطاقات المعروضة داخل VPhoneOS من الهاتف الأساسي -->
         <service
-            android:name=".OrderNotificationListenerService"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
+            android:name=".ScreenOcrCaptureService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
+        <!-- مستقبل إقلاع الهاتف للتشغيل الذاتي -->
         <receiver
-            android:name=".SystemStartupReceiver"
+            android:name=".BootReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
@@ -120,14 +127,6 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     </application>
 

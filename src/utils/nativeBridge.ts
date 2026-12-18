@@ -10,10 +10,6 @@ export interface LocateGoNativeInterface {
   getAndroidStatusJson(): string;
   openAccessibilitySettings(): void;
   isAccessibilityEnabled?(): boolean;
-  openNotificationListenerSettings?(): void;
-  isNotificationListenerEnabled?(): boolean;
-  requestShizukuPermission?(): boolean;
-  openShizukuSettings?(): void;
   toggleFloatingOverlay(): void;
   requestBatteryOptimization(): void;
   showToast(message: string): void;
@@ -26,17 +22,9 @@ export interface LocateGoNativeInterface {
   setVipLicensed?(licensed: boolean): boolean;
   getLocalOrdersJson?(): string;
   clearLocalOrders?(): boolean;
-}
-
-export interface NativeAutomationStatus {
-  isAccessibilityEnabled: boolean;
-  isNotificationListenerEnabled: boolean;
-  isShizukuInstalled: boolean;
-  isShizukuRunning: boolean;
-  isShizukuAuthorized: boolean;
-  isShizukuReady: boolean;
-  isRootAvailable: boolean;
-  activeInputEngine: 'shizuku' | 'root' | 'accessibility';
+  toggleScreenOcr?(): void;
+  startScreenOcr?(): void;
+  stopScreenOcr?(): void;
 }
 
 declare global {
@@ -48,23 +36,12 @@ declare global {
       isTrackingRunning: boolean;
       isOverlayShowing: boolean;
       isAccessibilityEnabled?: boolean;
-      isNotificationListenerEnabled?: boolean;
-      isShizukuInstalled?: boolean;
-      isShizukuRunning?: boolean;
-      isShizukuAuthorized?: boolean;
-      isShizukuReady?: boolean;
-      isRootAvailable?: boolean;
-      activeInputEngine?: 'shizuku' | 'root' | 'accessibility';
       lat: number;
       lng: number;
       autoAccept?: boolean;
       autoReject?: boolean;
       testMode?: boolean;
       distanceRuleEnabled?: boolean;
-      notificationAssistEnabled?: boolean;
-      accessibilityMaskEnabled?: boolean;
-      shizukuEnabled?: boolean;
-      rootModeEnabled?: boolean;
       maxPickupDistanceKm?: number;
       maxDistanceKm?: number;
     }) => void;
