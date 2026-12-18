@@ -248,7 +248,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
             val service = activeServiceRef?.get() ?: return false
             return try {
-                val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(10L, 450L))
+                val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(10L, 1200L))
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 service.dispatchGesture(gesture, object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -259,6 +259,82 @@ class LocateGoAccessibilityService : AccessibilityService() {
                         onCancel()
                     }
                 }, null)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        /**
+         * سحب كامل مع تثبيت قصير في نهاية الشريط (Hold at end) قبل رفع الإصبع،
+         * لضمان وصول اللمسة للنهاية داخل بيئة VPhoneOS دون توقف في منتصف الشريط.
+         */
+        fun dispatchExternalSwipeWithHold(
+            startX: Float,
+            startY: Float,
+            endX: Float,
+            endY: Float,
+            dragDurationMs: Long,
+            holdDurationMs: Long,
+            onComplete: () -> Unit,
+            onCancel: () -> Unit
+        ): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+            val service = activeServiceRef?.get() ?: return false
+            val safeDragMs = dragDurationMs.coerceIn(180L, 900L)
+            val safeHoldMs = holdDurationMs.coerceIn(60L, 300L)
+
+            return try {
+                val dragPath = Path().apply {
+                    moveTo(startX, startY)
+                    lineTo(endX, endY)
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val dragStroke = GestureDescription.StrokeDescription(dragPath, 0L, safeDragMs, true)
+                    val dragGesture = GestureDescription.Builder().addStroke(dragStroke).build()
+                    service.dispatchGesture(dragGesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            try {
+                                val holdPath = Path().apply {
+                                    moveTo(endX, endY)
+                                    lineTo(endX, endY)
+                                }
+                                val holdStroke = dragStroke.continueStroke(holdPath, 0L, safeHoldMs, false)
+                                val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
+                                val sent = service.dispatchGesture(holdGesture, object : GestureResultCallback() {
+                                    override fun onCompleted(gd: GestureDescription?) {
+                                        onComplete()
+                                    }
+
+                                    override fun onCancelled(gd: GestureDescription?) {
+                                        onComplete()
+                                    }
+                                }, null)
+                                if (!sent) {
+                                    onComplete()
+                                }
+                            } catch (_: Exception) {
+                                onComplete()
+                            }
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            onCancel()
+                        }
+                    }, null)
+                } else {
+                    val fullStroke = GestureDescription.StrokeDescription(dragPath, 0L, safeDragMs + safeHoldMs)
+                    val fullGesture = GestureDescription.Builder().addStroke(fullStroke).build()
+                    service.dispatchGesture(fullGesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            onComplete()
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            onCancel()
+                        }
+                    }, null)
+                }
             } catch (_: Exception) {
                 false
             }
@@ -289,7 +365,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var renderClient: RenderApiClient
     private var sharedPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private val POST_ACCEPT_COOLDOWN_MS = 5_000L
+    private val POST_ACCEPT_COOLDOWN_MS = 3_000L
     @Volatile private var isBatchGestureRunning: Boolean = false
     @Volatile private var pendingRescanAfterBatch: Boolean = false
     @Volatile private var pendingRescanPackage: String = ""
@@ -1232,7 +1308,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         pendingRescanAfterBatch = false
         cooldownResumePackage = resumePkg
         postAcceptCooldownUntilMs = System.currentTimeMillis() + POST_ACCEPT_COOLDOWN_MS
-        Log.i("LocateGoService", "⏸️ Post-accept 5s cooldown started (${POST_ACCEPT_COOLDOWN_MS}ms pause).")
+        Log.i("LocateGoService", "⏸️ Post-accept 3s cooldown started (${POST_ACCEPT_COOLDOWN_MS}ms pause).")
 
         cooldownRescanJob?.cancel()
         cooldownRescanJob = serviceScope.launch {
@@ -1245,7 +1321,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 val activeFresh = rootInActiveWindow?.takeIf { isTargetOrVirtualContainerPackage(it.packageName?.toString()) }
                 val freshRoot = activeFresh ?: freshRoots.firstOrNull()
                 if (freshRoot != null && liveIsVipLicensed && liveHelperActive) {
-                    Log.i("LocateGoService", "▶️ Post-accept 5s cooldown finished — resuming offer scan.")
+                    Log.i("LocateGoService", "▶️ Post-accept 3s cooldown finished — resuming offer scan.")
                     inspectScreenForOrderOffer(freshRoot, targetPkg, freshRoots)
                 }
             } catch (_: Exception) {}
@@ -1484,7 +1560,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                                 return@postDelayed
                             }
 
-                            // فشل فعلي بعد المحاولات: لا تصدر صوت قبول ولا تسجل قبولاً وهمياً ولا تقفل 5 ثوانٍ
+                            // فشل فعلي بعد المحاولات: لا تصدر صوت قبول ولا تسجل قبولاً وهمياً ولا تقفل 3 ثوانٍ
                             failedSwipeBackoffCache[card.dedupKey] = System.currentTimeMillis()
                             failedSwipeCountCache.remove(card.dedupKey)
                             processedOrdersCache.remove(card.dedupKey)

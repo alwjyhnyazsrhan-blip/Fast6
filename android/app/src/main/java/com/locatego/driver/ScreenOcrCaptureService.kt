@@ -62,7 +62,7 @@ class ScreenOcrCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "ocr_result_data"
 
         private const val TAG = "LocateGoOcr"
-        private const val POST_ACCEPT_COOLDOWN_MS = 5_000L
+        private const val POST_ACCEPT_COOLDOWN_MS = 3_000L
 
         @Volatile var isCapturing: Boolean = false
             private set
@@ -98,6 +98,17 @@ class ScreenOcrCaptureService : Service() {
     @Volatile private var cooldownUntilMs = 0L
     private val processedCache = ConcurrentHashMap<String, Long>()
     private val skippedLogCache = ConcurrentHashMap<String, Long>()
+    private val swipeRetryCounts = ConcurrentHashMap<String, Int>()
+    @Volatile private var pendingConfirmKey: String? = null
+    @Volatile private var pendingConfirmMeta: PendingOrderMeta? = null
+    private var pendingConfirmTimeoutRunnable: Runnable? = null
+
+    private data class PendingOrderMeta(
+        val district: String?,
+        val pickupKm: Double?,
+        val deliveryKm: Double?,
+        val payoutSar: Double
+    )
 
     private val decimalNumberPattern = Pattern.compile("^(\\d{1,2}(?:[.,]\\d{1,2}))(?:\\s*(?:km|k\\.m|r|m|p|s|c|l))?$", Pattern.CASE_INSENSITIVE)
     private val embeddedDecimalPattern = Pattern.compile("(?<![:\\d.])(\\d{1,2}[.,]\\d{1,2})(?![:\\d])")
@@ -411,9 +422,14 @@ class ScreenOcrCaptureService : Service() {
     )
 
     private fun processOcrResult(bitmap: Bitmap, visionText: com.google.mlkit.vision.text.Text) {
-        val parsed = parseLocateGoCardFromOcr(bitmap, visionText) ?: return
+        val parsed = parseLocateGoCardFromOcr(bitmap, visionText)
+        if (parsed == null) {
+            finalizePendingAcceptIfActive()
+            return
+        }
         if (parsed.isStageTwoLocked) {
             lastScanStatus = "stage2_locked"
+            finalizePendingAcceptIfActive()
             return
         }
 
@@ -473,49 +489,84 @@ class ScreenOcrCaptureService : Service() {
         }
 
         if (isMatching && LocateGoAccessibilityService.liveAutoAccept) {
-            if (processedCache[dedupKey]?.let { now - it < 1_800L } == true) return
+            val attempts = swipeRetryCounts[dedupKey] ?: 0
+            val minGapMs = if (attempts > 0) 900L else 550L
+            if (processedCache[dedupKey]?.let { now - it < minGapMs } == true) return
+            if (attempts >= 3 && processedCache[dedupKey]?.let { now - it < 4_000L } == true) return
+
             processedCache[dedupKey] = now
             lastScanStatus = "matched"
 
-            val startX = (parsed.thumbX * scaleX).coerceIn(8f, fullScreenWidth - 8f)
-            val startY = (parsed.thumbY * scaleY).coerceIn(8f, fullScreenHeight - 8f)
-            val endX = if (parsed.thumbOnLeft) {
-                (parsed.trackRight * scaleX).coerceIn(8f, fullScreenWidth - 8f)
+            val edgeMargin = 4f
+            val rawStartX = (parsed.thumbX * scaleX)
+            val startX = if (parsed.thumbOnLeft) {
+                (rawStartX - (if (attempts > 0) 6f else 0f)).coerceIn(edgeMargin, fullScreenWidth - edgeMargin)
             } else {
-                (parsed.trackLeft * scaleX).coerceIn(8f, fullScreenWidth - 8f)
+                (rawStartX + (if (attempts > 0) 6f else 0f)).coerceIn(edgeMargin, fullScreenWidth - edgeMargin)
             }
-            val swipePath = Path().apply {
-                moveTo(startX, startY)
-                lineTo(endX, startY)
+            val startY = (parsed.thumbY * scaleY).coerceIn(edgeMargin, fullScreenHeight - edgeMargin)
+            // سحب كامل يتجاوز حافة النهاية داخل شريط القبول مع زيادة بسيطة عند إعادة المحاولة
+            val targetRatio = when (attempts) {
+                0 -> 0.975f
+                1 -> 0.985f
+                else -> 0.992f
+            }
+            val endX = if (parsed.thumbOnLeft) {
+                maxOf(parsed.trackRight * scaleX, fullScreenWidth * targetRatio).coerceIn(edgeMargin, fullScreenWidth - edgeMargin)
+            } else {
+                minOf(parsed.trackLeft * scaleX, fullScreenWidth * (1f - targetRatio)).coerceIn(edgeMargin, fullScreenWidth - edgeMargin)
+            }
+            val dragMs = when (attempts) {
+                0 -> 380L
+                1 -> 480L
+                else -> 580L
+            }
+            val holdMs = when (attempts) {
+                0 -> 130L
+                1 -> 160L
+                else -> 190L
             }
 
+            cancelPendingTimeout()
+            pendingConfirmKey = dedupKey
+            pendingConfirmMeta = PendingOrderMeta(
+                district = parsed.district,
+                pickupKm = pickupKm,
+                deliveryKm = deliveryKm,
+                payoutSar = parsed.payoutSar
+            )
+
             isGestureInFlight.set(true)
-            val dispatched = LocateGoAccessibilityService.dispatchExternalGesture(
-                path = swipePath,
-                durationMs = 125L,
+            val dispatched = LocateGoAccessibilityService.dispatchExternalSwipeWithHold(
+                startX = startX,
+                startY = startY,
+                endX = endX,
+                endY = startY,
+                dragDurationMs = dragMs,
+                holdDurationMs = holdMs,
                 onComplete = {
                     isGestureInFlight.set(false)
-                    cooldownUntilMs = System.currentTimeMillis() + POST_ACCEPT_COOLDOWN_MS
-                    playToneAsync(true)
-                    recordDecisionAsync(
-                        storeName = "طلب VPhoneOS (OCR)",
-                        district = parsed.district,
-                        pickupKm = pickupKm,
-                        deliveryKm = deliveryKm,
-                        payoutSar = parsed.payoutSar,
-                        status = "accepted",
-                        actionMode = "auto_accepted",
-                        reason = null,
-                        autoAccepted = true
-                    )
+                    swipeRetryCounts[dedupKey] = attempts + 1
+                    // ننتظر 1.2 ثانية فقط للتأكد من اختفاء البطاقة قبل تسجيل القبول النهائي أو إعادة المحاولة تلقائياً
+                    val timeoutTask = Runnable {
+                        finalizePendingAcceptIfActive()
+                    }
+                    pendingConfirmTimeoutRunnable = timeoutTask
+                    mainHandler.postDelayed(timeoutTask, 1_200L)
                 },
                 onCancel = {
                     isGestureInFlight.set(false)
+                    cancelPendingTimeout()
+                    pendingConfirmKey = null
+                    pendingConfirmMeta = null
                     processedCache.remove(dedupKey)
                 }
             )
             if (!dispatched) {
                 isGestureInFlight.set(false)
+                cancelPendingTimeout()
+                pendingConfirmKey = null
+                pendingConfirmMeta = null
                 lastErrorMessage = "فعّل إمكانية الوصول لتنفيذ السحب"
             }
             return
@@ -826,8 +877,8 @@ class ScreenOcrCaptureService : Service() {
         }
 
         val minPixels = ((w / 720f) * 38f).toInt().coerceAtLeast(18)
-        val defaultTrackLeft = (w * 0.08f)
-        val defaultTrackRight = (w * 0.92f)
+        val defaultTrackLeft = (w * 0.03f)
+        val defaultTrackRight = (w * 0.97f)
 
         return when {
             leftCount >= minPixels && leftCount >= rightCount -> {
@@ -913,10 +964,43 @@ class ScreenOcrCaptureService : Service() {
         }
     }
 
+    private fun cancelPendingTimeout() {
+        pendingConfirmTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingConfirmTimeoutRunnable = null
+    }
+
+    private fun finalizePendingAcceptIfActive() {
+        val key = pendingConfirmKey ?: return
+        val meta = pendingConfirmMeta
+        cancelPendingTimeout()
+        pendingConfirmKey = null
+        pendingConfirmMeta = null
+        swipeRetryCounts.remove(key)
+        cooldownUntilMs = System.currentTimeMillis() + POST_ACCEPT_COOLDOWN_MS
+        if (meta != null) {
+            playToneAsync(true)
+            recordDecisionAsync(
+                storeName = "طلب VPhoneOS (OCR)",
+                district = meta.district,
+                pickupKm = meta.pickupKm,
+                deliveryKm = meta.deliveryKm,
+                payoutSar = meta.payoutSar,
+                status = "accepted",
+                actionMode = "auto_accepted",
+                reason = null,
+                autoAccepted = true
+            )
+        }
+    }
+
     private fun stopCapture() {
         isCapturing = false
         isProcessingFrame.set(false)
         isGestureInFlight.set(false)
+        cancelPendingTimeout()
+        pendingConfirmKey = null
+        pendingConfirmMeta = null
+        swipeRetryCounts.clear()
         lastScanStatus = "stopped"
 
         try { virtualDisplay?.release() } catch (_: Exception) {}
