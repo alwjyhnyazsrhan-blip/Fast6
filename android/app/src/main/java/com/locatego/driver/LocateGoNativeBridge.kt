@@ -289,6 +289,34 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
         val installedContainerPkg = detectInstalledVirtualContainer()
         val isInsideVirtual = isRunningInsideVirtualRom()
 
+        val supportsAutoOcr = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val useAutoOcr = supportsAutoOcr && !ScreenOcrCaptureService.isCapturing
+        val autoOcrEnabled = prefs.getBoolean("auto_ocr_enabled", true)
+        val unifiedOcrRunning = if (useAutoOcr) {
+            isLicensed && isAccessibility && autoOcrEnabled && LocateGoAccessibilityService.autoOcrActive
+        } else {
+            ScreenOcrCaptureService.isCapturing
+        }
+        val unifiedOcrStatus = if (useAutoOcr) {
+            when {
+                !isAccessibility -> "needs_accessibility"
+                !autoOcrEnabled -> "stopped"
+                else -> LocateGoAccessibilityService.autoOcrStatus
+            }
+        } else {
+            ScreenOcrCaptureService.lastScanStatus
+        }
+        val unifiedOcrSummary = if (useAutoOcr) {
+            LocateGoAccessibilityService.autoOcrLastSummary
+        } else {
+            ScreenOcrCaptureService.lastDetectedSummary
+        }
+        val unifiedOcrError = if (useAutoOcr) {
+            LocateGoAccessibilityService.autoOcrLastError
+        } else {
+            ScreenOcrCaptureService.lastErrorMessage
+        }
+
         val json = JSONObject().apply {
             put("isVipLicensed", isLicensed)
             put("isTrackingRunning", isTrackingRunning)
@@ -304,16 +332,20 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
             put("virtualContainerPackage", seenContainerPkg.ifBlank { installedContainerPkg ?: "" })
             put("virtualContainerDetected", containerRecentlySeen)
             put("virtualContainerCanReadNodes", containerReadable)
-            put("isScreenOcrRunning", ScreenOcrCaptureService.isCapturing)
-            put("screenOcrStatus", ScreenOcrCaptureService.lastScanStatus)
-            put("screenOcrLastSummary", ScreenOcrCaptureService.lastDetectedSummary)
-            put("screenOcrLastError", ScreenOcrCaptureService.lastErrorMessage)
+            put("ocrMode", if (supportsAutoOcr) "accessibility_auto" else "media_projection")
+            put("autoOcrEnabled", autoOcrEnabled)
+            put("isScreenOcrRunning", unifiedOcrRunning)
+            put("screenOcrStatus", unifiedOcrStatus)
+            put("screenOcrLastSummary", unifiedOcrSummary)
+            put("screenOcrLastError", unifiedOcrError)
         }
         return json.toString()
     }
 
     /**
-     * تشغيل أو إيقاف قراءة الشاشة (OCR) لقراءة بطاقات Locate Go داخل VPhoneOS من الهاتف الأساسي
+     * تشغيل أو إيقاف قراءة الشاشة (OCR) لـ VPhoneOS:
+     * على أندرويد 11+ يتم تفعيل/إيقاف المحرك التلقائي المدمج في إمكانية الوصول بدون أي نافذة إذن
+     * ويستأنف وحده بعد قفل/فتح الشاشة دون أي تدخل يدوي.
      */
     @JavascriptInterface
     fun toggleScreenOcr() {
@@ -322,11 +354,32 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
                 Toast.makeText(activity, "⚠️ الأداة مقفلة: يرجى تفعيل كود VIP ساري أولاً", Toast.LENGTH_SHORT).show()
                 return@runOnUiThread
             }
-            if (ScreenOcrCaptureService.isCapturing) {
-                activity.stopScreenOcr()
-                Toast.makeText(activity, "تم إيقاف قراءة الشاشة (OCR)", Toast.LENGTH_SHORT).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (ScreenOcrCaptureService.isCapturing) {
+                    activity.stopScreenOcr()
+                }
+                if (!activity.isAccessibilityServiceEnabled()) {
+                    Toast.makeText(activity, "فعّل خدمة إمكانية الوصول مرة واحدة وستعمل القراءة التلقائية بعد القفل بدون تدخل", Toast.LENGTH_LONG).show()
+                    openAccessibilitySettings()
+                    return@runOnUiThread
+                }
+                val currentlyEnabled = prefs.getBoolean("auto_ocr_enabled", true)
+                val next = !currentlyEnabled
+                prefs.edit().putBoolean("auto_ocr_enabled", next).commit()
+                LocateGoAccessibilityService.syncFromPreferences(activity)
+                Toast.makeText(
+                    activity,
+                    if (next) "تم تفعيل القراءة التلقائية (تستأنف وحدها بعد فتح الشاشة)" else "تم إيقاف القراءة التلقائية",
+                    Toast.LENGTH_SHORT
+                ).show()
+                activity.syncStateToWeb()
             } else {
-                activity.requestStartScreenOcr()
+                if (ScreenOcrCaptureService.isCapturing) {
+                    activity.stopScreenOcr()
+                    Toast.makeText(activity, "تم إيقاف قراءة الشاشة (OCR)", Toast.LENGTH_SHORT).show()
+                } else {
+                    activity.requestStartScreenOcr()
+                }
             }
         }
     }
@@ -334,7 +387,14 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun startScreenOcr() {
         activity.runOnUiThread {
-            if (!ScreenOcrCaptureService.isCapturing) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                prefs.edit().putBoolean("auto_ocr_enabled", true).commit()
+                LocateGoAccessibilityService.syncFromPreferences(activity)
+                if (!activity.isAccessibilityServiceEnabled()) {
+                    openAccessibilitySettings()
+                }
+                activity.syncStateToWeb()
+            } else if (!ScreenOcrCaptureService.isCapturing) {
                 activity.requestStartScreenOcr()
             }
         }
@@ -343,8 +403,11 @@ class LocateGoNativeBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun stopScreenOcr() {
         activity.runOnUiThread {
+            prefs.edit().putBoolean("auto_ocr_enabled", false).commit()
+            LocateGoAccessibilityService.syncFromPreferences(activity)
             activity.stopScreenOcr()
             Toast.makeText(activity, "تم إيقاف قراءة الشاشة (OCR)", Toast.LENGTH_SHORT).show()
+            activity.syncStateToWeb()
         }
     }
 

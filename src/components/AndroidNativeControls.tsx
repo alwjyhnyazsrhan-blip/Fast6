@@ -55,6 +55,8 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     virtualContainerPackage?: string;
     virtualContainerDetected?: boolean;
     virtualContainerCanReadNodes?: boolean;
+    ocrMode?: string;
+    autoOcrEnabled?: boolean;
     isScreenOcrRunning?: boolean;
     screenOcrStatus?: string;
     screenOcrLastSummary?: string;
@@ -131,19 +133,26 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
     }
   };
 
+  const isAutoOcrMode = nativeStatus.ocrMode === 'accessibility_auto';
+
   const virtualBadge = nativeStatus.screenOcrStatus === 'revoked'
     ? { text: 'توقفت الجلسة بعد القفل ⚠️', cls: 'text-amber-300 bg-amber-950/60 border-amber-500/40' }
     : nativeStatus.screenOcrStatus === 'screen_off'
       ? { text: 'متوقفة مؤقتاً (الشاشة مغلقة)', cls: 'text-slate-300 bg-slate-800/70 border-slate-600/50' }
-      : nativeStatus.isScreenOcrRunning
-        ? { text: 'قراءة الشاشة (OCR) نشطة 👁️', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
-        : nativeStatus.isRunningInsideVirtual
-          ? { text: 'يعمل داخل VPhoneOS ✅', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
-          : nativeStatus.virtualContainerDetected && !nativeStatus.virtualContainerCanReadNodes
-            ? { text: 'شاشة VPhoneOS معزولة ⚠️', cls: 'text-amber-300 bg-amber-950/60 border-amber-500/40' }
-            : nativeStatus.virtualContainerDetected && nativeStatus.virtualContainerCanReadNodes
-              ? { text: 'تمت قراءة نافذة المحاكي ✅', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
-              : { text: 'متوافق مع VPhoneOS', cls: 'text-cyan-300 bg-cyan-950/60 border-cyan-500/40' };
+      : nativeStatus.screenOcrStatus === 'needs_accessibility'
+        ? { text: 'يلزم تفعيل إمكانية الوصول', cls: 'text-amber-300 bg-amber-950/60 border-amber-500/40' }
+        : nativeStatus.isScreenOcrRunning
+          ? {
+              text: isAutoOcrMode ? 'قراءة تلقائية نشطة (تستأنف وحدها) ✅' : 'قراءة الشاشة (OCR) نشطة 👁️',
+              cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40',
+            }
+          : nativeStatus.isRunningInsideVirtual
+            ? { text: 'يعمل داخل VPhoneOS ✅', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
+            : nativeStatus.virtualContainerDetected && !nativeStatus.virtualContainerCanReadNodes
+              ? { text: 'شاشة VPhoneOS معزولة ⚠️', cls: 'text-amber-300 bg-amber-950/60 border-amber-500/40' }
+              : nativeStatus.virtualContainerDetected && nativeStatus.virtualContainerCanReadNodes
+                ? { text: 'تمت قراءة نافذة المحاكي ✅', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40' }
+                : { text: 'متوافق مع VPhoneOS', cls: 'text-cyan-300 bg-cyan-950/60 border-cyan-500/40' };
 
   return (
     <div className="bg-gradient-to-br from-[#0e1626] to-[#0a0f1d] border border-cyan-500/30 rounded-2xl p-5 shadow-xl relative overflow-hidden">
@@ -286,17 +295,25 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
               <span>قراءة الشاشة (OCR) لـ VPhoneOS</span>
             </span>
             <span className="text-[11px] text-slate-400">
-              {nativeStatus.screenOcrStatus === 'revoked'
-                ? 'أوقف نظام الهاتف الجلسة بعد قفل الشاشة — اضغط إعادة التفعيل.'
-                : nativeStatus.screenOcrStatus === 'screen_off'
-                  ? 'متوقفة مؤقتاً أثناء إطفاء الشاشة وستستأنف تلقائياً عند فتحها.'
-                  : nativeStatus.screenOcrLastSummary
-                    ? `آخر قراءة: ${nativeStatus.screenOcrLastSummary}`
-                    : nativeStatus.screenOcrLastError
-                      ? nativeStatus.screenOcrLastError
-                      : nativeStatus.isScreenOcrRunning
-                        ? 'تراقب الشاشة الآن بانتظار ظهور بطاقة طلب داخل VPhoneOS...'
-                        : 'تعمل محلياً على الهاتف الأساسي بإذن التقاط الشاشة وخدمة إمكانية الوصول.'}
+              {nativeStatus.screenOcrStatus === 'needs_accessibility'
+                ? 'فعّل خدمة إمكانية الوصول مرة واحدة، وستعمل القراءة التلقائية وتستأنف وحدها بعد كل قفل شاشة بدون أي إذن إضافي.'
+                : nativeStatus.screenOcrStatus === 'revoked'
+                  ? 'أوقف نظام الهاتف الجلسة بعد قفل الشاشة — اضغط إعادة التفعيل.'
+                  : nativeStatus.screenOcrStatus === 'screen_off'
+                    ? 'متوقفة مؤقتاً أثناء إطفاء الشاشة وستستأنف تلقائياً فور فتحها بدون أي تدخل منك.'
+                    : nativeStatus.screenOcrStatus === 'secure_window'
+                      ? 'النافذة الحالية محمية (مثل شاشة القفل) — ستستأنف القراءة تلقائياً عند العودة لـ VPhoneOS.'
+                      : nativeStatus.screenOcrLastSummary
+                        ? `آخر قراءة: ${nativeStatus.screenOcrLastSummary}`
+                        : nativeStatus.screenOcrLastError
+                          ? nativeStatus.screenOcrLastError
+                          : nativeStatus.isScreenOcrRunning
+                            ? isAutoOcrMode
+                              ? 'تعمل تلقائياً عبر إمكانية الوصول وتستأنف وحدها بعد فتح الشاشة دون أي نافذة إذن.'
+                              : 'تراقب الشاشة الآن بانتظار ظهور بطاقة طلب داخل VPhoneOS...'
+                            : isAutoOcrMode
+                              ? 'وضع القراءة التلقائية متوقف — اضغط تفعيل لتعمل وتستأنف وحدها بعد قفل الشاشة.'
+                              : 'تعمل محلياً على الهاتف الأساسي بإذن التقاط الشاشة وخدمة إمكانية الوصول.'}
             </span>
           </div>
           <button
@@ -304,21 +321,23 @@ export const AndroidNativeControls: React.FC<AndroidNativeControlsProps> = ({
             className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
               nativeStatus.isScreenOcrRunning
                 ? 'bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400/40'
-                : nativeStatus.screenOcrStatus === 'revoked'
+                : nativeStatus.screenOcrStatus === 'revoked' || nativeStatus.screenOcrStatus === 'needs_accessibility'
                   ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                   : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
             }`}
           >
             {nativeStatus.isScreenOcrRunning
               ? 'إيقاف قراءة الشاشة'
-              : nativeStatus.screenOcrStatus === 'revoked'
-                ? 'إعادة تفعيل OCR'
-                : 'تفعيل قراءة الشاشة (OCR)'}
+              : nativeStatus.screenOcrStatus === 'needs_accessibility'
+                ? 'تفعيل إمكانية الوصول'
+                : nativeStatus.screenOcrStatus === 'revoked'
+                  ? 'إعادة تفعيل OCR'
+                  : 'تفعيل القراءة التلقائية'}
           </button>
         </div>
 
         <p className="text-[10.5px] text-amber-300/90 mt-2 leading-relaxed">
-          ملاحظة لهواتف سامسونج: اضبط البطارية على <strong className="text-amber-200">غير مقيد</strong> وأضف التطبيق إلى <strong className="text-amber-200">تطبيقات لا توضع في وضع السكون أبداً</strong>. وأثناء إطفاء الشاشة يتوقف الالتقاط مؤقتاً؛ فإن أوقف النظام الجلسة بعد القفل سيصلك إشعار لإعادة التفعيل بضغطة واحدة.
+          على أندرويد 11 وأحدث (ومنه هواتف سامسونج الحديثة)، تعمل قراءة الشاشة <strong className="text-amber-200">تلقائياً عبر خدمة إمكانية الوصول</strong> فتتوقف أثناء إطفاء الشاشة وتستأنف <strong className="text-amber-200">وحدها فور فتح القفل بدون أي تدخل يدوي</strong>. ولضمان عدم إيقاف النظام لخدمة إمكانية الوصول، اضبط البطارية على <strong className="text-amber-200">غير مقيد</strong> وأضف التطبيق إلى <strong className="text-amber-200">تطبيقات لا توضع في وضع السكون أبداً</strong>.
         </p>
 
         {/* Swipe Speed Control */}

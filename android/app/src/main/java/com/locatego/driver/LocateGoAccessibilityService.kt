@@ -3,20 +3,33 @@ package com.locatego.driver
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 
 /**
@@ -236,7 +249,13 @@ class LocateGoAccessibilityService : AccessibilityService() {
         @Volatile var liveTapIntervalMs: Long = 10L
         @Volatile var liveEnableCustomInterval: Boolean = false
         @Volatile var liveOrderCardLanguage: String = "ar"
+        @Volatile var liveAutoOcrEnabled: Boolean = true
         @Volatile var liveForegroundPackage: String = ""
+        @Volatile var autoOcrActive: Boolean = false
+        @Volatile var autoOcrStatus: String = "stopped"
+        @Volatile var autoOcrLastSummary: String = ""
+        @Volatile var autoOcrLastError: String = ""
+        @Volatile var autoOcrLastDetectedAtMs: Long = 0L
         @Volatile private var activeServiceRef: java.lang.ref.WeakReference<LocateGoAccessibilityService>? = null
 
         fun dispatchExternalGesture(
@@ -358,6 +377,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 liveTapIntervalMs = prefs.getInt("tap_interval_ms", 10).toLong()
                 liveEnableCustomInterval = prefs.getBoolean("enable_custom_interval", false)
                 liveOrderCardLanguage = prefs.getString("order_card_language", "ar") ?: "ar"
+                liveAutoOcrEnabled = prefs.getBoolean("auto_ocr_enabled", true)
             } catch (_: Exception) {}
         }
     }
@@ -429,6 +449,21 @@ class LocateGoAccessibilityService : AccessibilityService() {
     @Volatile private var lastIdleContentScanMs: Long = 0L
     @Volatile private var lastStructuralContentScanMs: Long = 0L
     @Volatile private var isLegacyOrVirtualEnv: Boolean = false
+
+    // محرك قراءة الشاشة التلقائي المدمج (Android 11+ / API 30+) — يعمل عبر AccessibilityService.takeScreenshot
+    // ولا يحتاج MediaProjection ولا يتوقف أو يطلب إعادة تفعيل بعد قفل الشاشة على سامسونج
+    private var autoOcrThread: HandlerThread? = null
+    private var autoOcrHandler: Handler? = null
+    private var autoOcrExecutor: Executor? = null
+    private var autoOcrRecognizer: TextRecognizer? = null
+    private var autoOcrController: LocateGoOcrActionController? = null
+    private var screenStateReceiver: BroadcastReceiver? = null
+    private val isAutoOcrInFlight = AtomicBoolean(false)
+    @Volatile private var isAutoOcrScreenOff: Boolean = false
+    @Volatile private var isServiceDestroyed: Boolean = false
+    @Volatile private var autoOcrStartedAtMs: Long = 0L
+    @Volatile private var autoOcrIntervalMs: Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) 650L else 1_050L
+    private val autoOcrTickRunnable = Runnable { runAutoOcrTick() }
 
     private fun detectLegacyOrVirtualEnvironment(): Boolean {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) return true
@@ -537,7 +572,11 @@ class LocateGoAccessibilityService : AccessibilityService() {
         // 2. تفعيل ذاكرة الإعدادات الفورية
         initLiveSettingsCache()
 
-        Log.i("LocateGoService", "⚡ Engine ACTIVATED (${cachedDisplayRefreshHz}Hz • ${cachedScreenWidth.toInt()}x${cachedScreenHeight.toInt()} • LiteMode=$isLegacyOrVirtualEnv • Timeout=${if (isLegacyOrVirtualEnv) 60 else 0}ms).")
+        // 3. تفعيل محرك قراءة الشاشة التلقائي (Android 11+) ليستأنف وحده بعد قفل/فتح الشاشة بدون أي تدخل يدوي
+        isServiceDestroyed = false
+        initAutoOcrIfSupported()
+
+        Log.i("LocateGoService", "⚡ Engine ACTIVATED (${cachedDisplayRefreshHz}Hz • ${cachedScreenWidth.toInt()}x${cachedScreenHeight.toInt()} • LiteMode=$isLegacyOrVirtualEnv • Timeout=${if (isLegacyOrVirtualEnv) 60 else 0}ms • AutoOcr=${Build.VERSION.SDK_INT >= Build.VERSION_CODES.R}).")
     }
 
     private fun initLiveSettingsCache() {
@@ -569,6 +608,17 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 "tap_interval_ms" -> liveTapIntervalMs = sp.getInt("tap_interval_ms", 10).toLong()
                 "enable_custom_interval" -> liveEnableCustomInterval = sp.getBoolean("enable_custom_interval", false)
                 "order_card_language" -> liveOrderCardLanguage = sp.getString("order_card_language", "ar") ?: "ar"
+                "auto_ocr_enabled" -> {
+                    liveAutoOcrEnabled = sp.getBoolean("auto_ocr_enabled", true)
+                    if (liveAutoOcrEnabled) {
+                        autoOcrLastError = ""
+                        scheduleAutoOcrTick(150L)
+                    } else {
+                        autoOcrStatus = "stopped"
+                        autoOcrActive = false
+                        autoOcrHandler?.removeCallbacks(autoOcrTickRunnable)
+                    }
+                }
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
@@ -602,6 +652,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         if (isVirtualContainer) {
             lastVirtualContainerPkg = packageName
             lastVirtualContainerSeenMs = System.currentTimeMillis()
+            scheduleAutoOcrTick(180L)
         }
 
         val type = event.eventType
@@ -2402,8 +2453,321 @@ class LocateGoAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun initAutoOcrIfSupported() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (autoOcrThread != null) return
+
+        try {
+            val thread = HandlerThread("LocateGoA11yOcrThread")
+            thread.start()
+            val handler = Handler(thread.looper)
+            autoOcrThread = thread
+            autoOcrHandler = handler
+            autoOcrExecutor = Executor { cmd ->
+                if (!isServiceDestroyed) handler.post(cmd)
+            }
+            autoOcrRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            autoOcrController = LocateGoOcrActionController(
+                context = this,
+                scope = serviceScope,
+                sourceLabel = "OCR تلقائي"
+            ) { status, summary, error ->
+                autoOcrStatus = status
+                if (!summary.isNullOrBlank()) {
+                    autoOcrLastSummary = summary
+                    autoOcrLastDetectedAtMs = System.currentTimeMillis()
+                }
+                if (error != null) {
+                    autoOcrLastError = error
+                } else if (status == "matched" || status == "skipped" || status == "scanning") {
+                    autoOcrLastError = ""
+                }
+            }
+            isAutoOcrScreenOff = false
+            registerAutoOcrScreenReceiver()
+            autoOcrActive = liveAutoOcrEnabled
+            autoOcrStatus = if (liveAutoOcrEnabled) "waiting_container" else "stopped"
+            scheduleAutoOcrTick(500L)
+        } catch (e: Exception) {
+            Log.w("LocateGoService", "Auto OCR init failed: ${e.message}")
+            autoOcrLastError = "تعذر تهيئة القراءة التلقائية"
+            autoOcrActive = false
+            autoOcrStatus = "error"
+        }
+    }
+
+    private fun registerAutoOcrScreenReceiver() {
+        if (screenStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        isAutoOcrScreenOff = true
+                        isAutoOcrInFlight.set(false)
+                        autoOcrHandler?.removeCallbacks(autoOcrTickRunnable)
+                        if (liveAutoOcrEnabled) {
+                            autoOcrStatus = "screen_off"
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        isAutoOcrScreenOff = false
+                        isAutoOcrInFlight.set(false)
+                        autoOcrStartedAtMs = 0L
+                        autoOcrLastError = ""
+                        if (liveAutoOcrEnabled) {
+                            autoOcrActive = true
+                            autoOcrStatus = "waiting_container"
+                            scheduleAutoOcrTick(250L)
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            screenStateReceiver = receiver
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterAutoOcrScreenReceiver() {
+        screenStateReceiver?.let { r ->
+            try { unregisterReceiver(r) } catch (_: Exception) {}
+        }
+        screenStateReceiver = null
+    }
+
+    private fun scheduleAutoOcrTick(delayMs: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || isServiceDestroyed) return
+        val h = autoOcrHandler ?: return
+        h.removeCallbacks(autoOcrTickRunnable)
+        h.postDelayed(autoOcrTickRunnable, delayMs.coerceAtLeast(80L))
+    }
+
+    private fun runAutoOcrTick() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || isServiceDestroyed) return
+
+        val now = System.currentTimeMillis()
+        // إذا كان المستخدم فعّل MediaProjection يدوياً فلا نكرر الفحص
+        if (ScreenOcrCaptureService.isCapturing) {
+            autoOcrActive = false
+            scheduleAutoOcrTick(1_500L)
+            return
+        }
+
+        if (!liveIsVipLicensed || !liveHelperActive || !liveAutoOcrEnabled ||
+            (!liveAutoAccept && !liveAutoReject && !liveTestMode)
+        ) {
+            autoOcrActive = false
+            autoOcrStatus = if (!liveAutoOcrEnabled) "stopped" else "paused"
+            scheduleAutoOcrTick(1_200L)
+            return
+        }
+
+        autoOcrActive = true
+
+        if (isAutoOcrScreenOff) {
+            autoOcrStatus = "screen_off"
+            return
+        }
+
+        val controller = autoOcrController ?: run {
+            scheduleAutoOcrTick(1_200L)
+            return
+        }
+
+        if (now < controller.cooldownUntilMs) {
+            autoOcrStatus = "cooldown"
+            scheduleAutoOcrTick((controller.cooldownUntilMs - now).coerceIn(200L, 1_000L))
+            return
+        }
+
+        if (controller.isGestureInFlight.get()) {
+            scheduleAutoOcrTick(350L)
+            return
+        }
+
+        // فك أي قفل معلق إذا ألغى النظام لقطة الشاشة أو مهمة ML Kit عند قفل الهاتف
+        if (isAutoOcrInFlight.get()) {
+            if (autoOcrStartedAtMs > 0L && now - autoOcrStartedAtMs > 3_500L) {
+                isAutoOcrInFlight.set(false)
+            } else {
+                scheduleAutoOcrTick(400L)
+                return
+            }
+        }
+
+        val fgPkg = liveForegroundPackage
+        if (fgPkg.isNotBlank() && isExcludedPackage(fgPkg)) {
+            autoOcrStatus = "waiting_container"
+            scheduleAutoOcrTick(900L)
+            return
+        }
+
+        val isContainerOrBlank = fgPkg.isBlank() || isTargetOrVirtualContainerPackage(fgPkg)
+        if (!isContainerOrBlank) {
+            autoOcrStatus = "waiting_container"
+            scheduleAutoOcrTick(900L)
+            return
+        }
+
+        // إذا كانت القراءة المباشرة لعناصر VPhoneOS تعمل حالياً فلا حاجة لالتقاط الشاشة
+        if (isVirtualContainerPackage(fgPkg) &&
+            lastVirtualContainerHasReadableNodes &&
+            (now - lastVirtualContainerReadableMs) < 8_000L
+        ) {
+            autoOcrStatus = "direct_nodes"
+            scheduleAutoOcrTick(1_200L)
+            return
+        }
+
+        val recognizer = autoOcrRecognizer ?: run {
+            scheduleAutoOcrTick(1_200L)
+            return
+        }
+        val executor = autoOcrExecutor ?: run {
+            scheduleAutoOcrTick(1_200L)
+            return
+        }
+
+        isAutoOcrInFlight.set(true)
+        autoOcrStartedAtMs = now
+        autoOcrStatus = "scanning"
+
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                executor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var softBitmap: Bitmap? = null
+                        var scaledBitmap: Bitmap? = null
+                        try {
+                            val hb = screenshot.hardwareBuffer
+                            val hwBitmap = try {
+                                Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                            } finally {
+                                try { hb.close() } catch (_: Exception) {}
+                            }
+                            if (hwBitmap == null) {
+                                isAutoOcrInFlight.set(false)
+                                scheduleAutoOcrTick(autoOcrIntervalMs)
+                                return
+                            }
+                            softBitmap = try {
+                                hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            } finally {
+                                try { hwBitmap.recycle() } catch (_: Exception) {}
+                            }
+                            if (softBitmap == null) {
+                                isAutoOcrInFlight.set(false)
+                                scheduleAutoOcrTick(autoOcrIntervalMs)
+                                return
+                            }
+
+                            val fullW = softBitmap.width
+                            val fullH = softBitmap.height
+                            val frameBitmap: Bitmap = if (fullW > 720) {
+                                val targetW = 720
+                                val targetH = ((fullH.toFloat() * targetW) / fullW.toFloat()).toInt().coerceAtLeast(480)
+                                scaledBitmap = Bitmap.createScaledBitmap(softBitmap, targetW, targetH, true)
+                                softBitmap.recycle()
+                                softBitmap = null
+                                scaledBitmap!!
+                            } else {
+                                softBitmap!!
+                            }
+
+                            val inputImage = InputImage.fromBitmap(frameBitmap, 0)
+                            recognizer.process(inputImage)
+                                .addOnSuccessListener { visionText ->
+                                    try {
+                                        controller.processOcrResult(frameBitmap, visionText, fullW, fullH)
+                                    } catch (e: Exception) {
+                                        Log.w("LocateGoService", "Auto OCR parse error: ${e.message}")
+                                    } finally {
+                                        if (!frameBitmap.isRecycled) frameBitmap.recycle()
+                                        isAutoOcrInFlight.set(false)
+                                        scheduleAutoOcrTick(autoOcrIntervalMs)
+                                    }
+                                }
+                                .addOnFailureListener {
+                                    if (!frameBitmap.isRecycled) frameBitmap.recycle()
+                                    isAutoOcrInFlight.set(false)
+                                    scheduleAutoOcrTick(autoOcrIntervalMs)
+                                }
+                                .addOnCanceledListener {
+                                    if (!frameBitmap.isRecycled) frameBitmap.recycle()
+                                    isAutoOcrInFlight.set(false)
+                                    scheduleAutoOcrTick(autoOcrIntervalMs)
+                                }
+                        } catch (_: Exception) {
+                            try { softBitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Exception) {}
+                            try { scaledBitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Exception) {}
+                            isAutoOcrInFlight.set(false)
+                            scheduleAutoOcrTick(autoOcrIntervalMs)
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        isAutoOcrInFlight.set(false)
+                        when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> {
+                                // تكييف المهلة تلقائياً لتوافق حدود سرعة جهاز سامسونج
+                                autoOcrIntervalMs = (autoOcrIntervalMs + 150L).coerceAtMost(1_250L)
+                                scheduleAutoOcrTick(autoOcrIntervalMs)
+                            }
+                            ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> {
+                                autoOcrActive = false
+                                autoOcrStatus = "error"
+                                autoOcrLastError = "أعد تفعيل خدمة إمكانية الوصول"
+                            }
+                            else -> {
+                                // مثل شاشة محمية (FLAG_SECURE) أثناء شاشة القفل — نعيد المحاولة تلقائياً عند فتحها
+                                if (errorCode == 6) {
+                                    autoOcrStatus = "secure_window"
+                                    scheduleAutoOcrTick(1_500L)
+                                } else {
+                                    scheduleAutoOcrTick(1_000L)
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            isAutoOcrInFlight.set(false)
+            scheduleAutoOcrTick(1_200L)
+        }
+    }
+
+    private fun shutdownAutoOcr() {
+        isServiceDestroyed = true
+        autoOcrActive = false
+        isAutoOcrInFlight.set(false)
+        unregisterAutoOcrScreenReceiver()
+        autoOcrHandler?.removeCallbacks(autoOcrTickRunnable)
+        autoOcrController?.reset()
+        autoOcrController = null
+        try { autoOcrRecognizer?.close() } catch (_: Exception) {}
+        autoOcrRecognizer = null
+        try { autoOcrThread?.quitSafely() } catch (_: Exception) {}
+        autoOcrThread = null
+        autoOcrHandler = null
+        autoOcrExecutor = null
+    }
+
     override fun onDestroy() {
         activeServiceRef = null
+        shutdownAutoOcr()
         sharedPrefsListener?.let {
             getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 .unregisterOnSharedPreferenceChangeListener(it)
@@ -2413,6 +2777,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // لا توجد مؤقتات أو مهام معلقة
+        // إيقاف أي قراءة شاشة معلقة دون قتل الخدمة حتى تستأنف تلقائياً
+        isAutoOcrInFlight.set(false)
     }
 }
