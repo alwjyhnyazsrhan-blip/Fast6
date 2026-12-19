@@ -516,13 +516,14 @@ class ScreenOcrCaptureService : Service() {
             } else {
                 minOf(parsed.trackLeft * scaleX, fullScreenWidth * (1f - targetRatio)).coerceIn(edgeMargin, fullScreenWidth - edgeMargin)
             }
+            val baseDragMs = LocateGoAccessibilityService.liveSwipeSpeedMs.coerceIn(60L, 850L)
             val dragMs = when (attempts) {
-                0 -> 380L
-                1 -> 480L
-                else -> 580L
+                0 -> baseDragMs
+                1 -> (baseDragMs + 100L).coerceAtMost(900L)
+                else -> (baseDragMs + 180L).coerceAtMost(900L)
             }
             val holdMs = when (attempts) {
-                0 -> 130L
+                0 -> if (baseDragMs <= 160L) 85L else 130L
                 1 -> 160L
                 else -> 190L
             }

@@ -79,7 +79,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       distanceRuleEnabled: true,
       maxPickupDistanceKm: 1.5,
       maxDistanceKm: 3.0,
-      swipeSpeedMs: 25,
+      swipeSpeedMs: 350,
     });
   };
 
@@ -93,7 +93,7 @@ export const LocateAssistantModal: React.FC<LocateAssistantModalProps> = ({
       testMode: current.testMode ?? false,
       distanceRuleEnabled: current.distanceRuleEnabled ?? true,
       orderCardLanguage: current.orderCardLanguage ?? lang,
-      swipeSpeedMs: 25,
+      swipeSpeedMs: typeof current.swipeSpeedMs === 'number' && current.swipeSpeedMs >= 60 ? current.swipeSpeedMs : 350,
     });
     // Show green toast
     setSaveToast(true);

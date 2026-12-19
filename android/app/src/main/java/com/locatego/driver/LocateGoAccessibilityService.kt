@@ -232,7 +232,7 @@ class LocateGoAccessibilityService : AccessibilityService() {
         @Volatile var liveTestMode: Boolean = false
         @Volatile var liveDistanceRuleEnabled: Boolean = true
         @Volatile var liveSoundAlerts: Boolean = true
-        @Volatile var liveSwipeSpeedMs: Long = 25L
+        @Volatile var liveSwipeSpeedMs: Long = 350L
         @Volatile var liveTapIntervalMs: Long = 10L
         @Volatile var liveEnableCustomInterval: Boolean = false
         @Volatile var liveOrderCardLanguage: String = "ar"
@@ -353,8 +353,8 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 liveMaxPickupKm = prefs.getFloat("max_pickup_distance_km", 1.5f).toDouble()
                 liveMinPayoutSar = prefs.getFloat("min_payout_sar", 0.0f).toDouble()
                 liveSoundAlerts = prefs.getBoolean("sound_alerts", true)
-                val savedSpeed = prefs.getInt("swipe_speed_ms", 25)
-                liveSwipeSpeedMs = (if (savedSpeed < 25) 25 else savedSpeed).toLong().coerceIn(25L, 500L)
+                val savedSpeed = prefs.getInt("swipe_speed_ms", 350)
+                liveSwipeSpeedMs = (if (savedSpeed < 60) 350 else savedSpeed).toLong().coerceIn(60L, 850L)
                 liveTapIntervalMs = prefs.getInt("tap_interval_ms", 10).toLong()
                 liveEnableCustomInterval = prefs.getBoolean("enable_custom_interval", false)
                 liveOrderCardLanguage = prefs.getString("order_card_language", "ar") ?: "ar"
@@ -563,8 +563,8 @@ class LocateGoAccessibilityService : AccessibilityService() {
                 "distance_rule_enabled" -> liveDistanceRuleEnabled = sp.getBoolean("distance_rule_enabled", true)
                 "sound_alerts" -> liveSoundAlerts = sp.getBoolean("sound_alerts", true)
                 "swipe_speed_ms" -> {
-                    val updated = sp.getInt("swipe_speed_ms", 25)
-                    liveSwipeSpeedMs = (if (updated < 25) 25 else updated).toLong().coerceIn(25L, 500L)
+                    val updated = sp.getInt("swipe_speed_ms", 350)
+                    liveSwipeSpeedMs = (if (updated < 60) 350 else updated).toLong().coerceIn(60L, 850L)
                 }
                 "tap_interval_ms" -> liveTapIntervalMs = sp.getInt("tap_interval_ms", 10).toLong()
                 "enable_custom_interval" -> liveEnableCustomInterval = sp.getBoolean("enable_custom_interval", false)
@@ -2219,14 +2219,12 @@ class LocateGoAccessibilityService : AccessibilityService() {
             (trackRight - endInset).coerceIn(edgeMargin, screenWidth - edgeMargin)
         }
 
-        // معايرة فائقة السرعة: ~80-92ms للأجهزة الحديثة و~105-120ms لأندرويد 7/VPhoneOS لضمان عدم سقوط السحب
-        val frameMs = 1000f / cachedDisplayRefreshHz
+        // استخدام سرعة السحب التي اختارها المستخدم مباشرة مع زيادة بسيطة تلقائية عند إعادة المحاولة
+        val baseUserSpeed = liveSwipeSpeedMs.coerceIn(60L, 850L)
         val strokeDurationMs = if (retryAttempt > 0) {
-            if (isLegacyOrVirtualEnv) 135L else 118L
-        } else if (isLegacyOrVirtualEnv) {
-            108L
+            (baseUserSpeed + 90L * retryAttempt).coerceAtMost(900L)
         } else {
-            (frameMs * 5.2f).toLong().coerceIn(80L, 95L)
+            baseUserSpeed
         }
 
         val swipePath = Path().apply {

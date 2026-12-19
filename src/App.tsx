@@ -126,7 +126,7 @@ export default function App() {
           distanceRuleEnabled: parsed.distanceRuleEnabled ?? true,
           soundAlerts: soundPref,
           vibrationFeedback: false,
-          swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : 25,
+          swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 60 ? parsed.swipeSpeedMs : 350,
           tapIntervalMs: parsed.tapIntervalMs ?? 10,
           enableCustomInterval: parsed.enableCustomInterval ?? false,
         };
@@ -141,7 +141,7 @@ export default function App() {
       distanceRuleEnabled: true,
       soundAlerts: soundPref,
       vibrationFeedback: false,
-      swipeSpeedMs: 25,
+      swipeSpeedMs: 350,
       tapIntervalMs: 10,
       enableCustomInterval: false,
     };
@@ -582,7 +582,7 @@ export default function App() {
                 soundAlerts: parsed.soundAlerts ?? prev.soundAlerts,
                 minPayoutSar: parsed.minPayoutSar ?? prev.minPayoutSar,
                 vibrationFeedback: parsed.vibrationFeedback ?? prev.vibrationFeedback,
-                swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 25 ? parsed.swipeSpeedMs : (prev.swipeSpeedMs ?? 25),
+                swipeSpeedMs: typeof parsed.swipeSpeedMs === 'number' && parsed.swipeSpeedMs >= 60 ? parsed.swipeSpeedMs : (prev.swipeSpeedMs ?? 350),
                 tapIntervalMs: parsed.tapIntervalMs ?? prev.tapIntervalMs ?? 10,
                 enableCustomInterval: parsed.enableCustomInterval ?? prev.enableCustomInterval ?? false,
                 orderCardLanguage: parsed.orderCardLanguage ?? prev.orderCardLanguage ?? 'ar',
