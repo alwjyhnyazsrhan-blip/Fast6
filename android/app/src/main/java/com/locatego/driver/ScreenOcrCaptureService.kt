@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -25,6 +27,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
@@ -56,10 +59,12 @@ class ScreenOcrCaptureService : Service() {
     companion object {
         const val CHANNEL_ID = "locate_go_ocr_channel"
         const val NOTIFICATION_ID = 1002
+        const val ALERT_NOTIFICATION_ID = 1003
         const val ACTION_START = "com.locatego.driver.OCR_START"
         const val ACTION_STOP = "com.locatego.driver.OCR_STOP"
         const val EXTRA_RESULT_CODE = "ocr_result_code"
         const val EXTRA_RESULT_DATA = "ocr_result_data"
+        const val EXTRA_AUTO_REQUEST_OCR = "auto_request_ocr"
 
         private const val TAG = "LocateGoOcr"
         private const val POST_ACCEPT_COOLDOWN_MS = 3_000L
@@ -85,6 +90,8 @@ class ScreenOcrCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var textRecognizer: TextRecognizer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var screenStateReceiver: BroadcastReceiver? = null
 
     private var fullScreenWidth = 1080
     private var fullScreenHeight = 2400
@@ -94,6 +101,9 @@ class ScreenOcrCaptureService : Service() {
 
     private val isProcessingFrame = AtomicBoolean(false)
     private val isGestureInFlight = AtomicBoolean(false)
+    @Volatile private var isScreenOff = false
+    @Volatile private var stoppedByUser = false
+    @Volatile private var frameProcessingStartedMs = 0L
     @Volatile private var lastProcessedMs = 0L
     @Volatile private var cooldownUntilMs = 0L
     private val processedCache = ConcurrentHashMap<String, Long>()
@@ -147,11 +157,16 @@ class ScreenOcrCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stoppedByUser = true
+                lastErrorMessage = ""
                 stopCapture()
+                cancelRevokedAlert()
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                stoppedByUser = false
+                cancelRevokedAlert()
                 val prefs = getSharedPreferences("locate_go_prefs", Context.MODE_PRIVATE)
                 if (!prefs.getBoolean("is_vip_licensed", false)) {
                     lastErrorMessage = "يرجى تفعيل كود VIP أولاً"
@@ -252,13 +267,22 @@ class ScreenOcrCaptureService : Service() {
             val cb = object : MediaProjection.Callback() {
                 override fun onStop() {
                     super.onStop()
+                    val wasUserStop = stoppedByUser
                     stopCapture()
+                    if (!wasUserStop) {
+                        lastScanStatus = "revoked"
+                        lastErrorMessage = "أوقف النظام جلسة قراءة الشاشة بعد القفل — اضغط لإعادة التفعيل"
+                        postRevokedAlertNotification()
+                    }
                     stopSelf()
                 }
             }
             projectionCallback = cb
             projection.registerCallback(cb, mainHandler)
             mediaProjection = projection
+
+            acquireWakeLock()
+            registerScreenStateReceiver()
 
             val thread = HandlerThread("LocateGoOcrThread")
             thread.start()
@@ -286,6 +310,7 @@ class ScreenOcrCaptureService : Service() {
             )
 
             isCapturing = true
+            isScreenOff = false
             lastScanStatus = "waiting_container"
             Log.i(TAG, "Screen OCR capture started (${captureWidth}x${captureHeight} -> ${fullScreenWidth}x${fullScreenHeight})")
         } catch (e: Exception) {
@@ -317,13 +342,27 @@ class ScreenOcrCaptureService : Service() {
                 return
             }
 
+            if (isScreenOff) {
+                lastScanStatus = "screen_off"
+                return
+            }
+
             if (now < cooldownUntilMs) {
                 lastScanStatus = "cooldown"
                 return
             }
 
-            if (isGestureInFlight.get() || isProcessingFrame.get()) {
+            if (isGestureInFlight.get()) {
                 return
+            }
+
+            // فك أي قفل معلق إذا ألغت سامسونج مهمة ML Kit أثناء إطفاء الشاشة
+            if (isProcessingFrame.get()) {
+                if (frameProcessingStartedMs > 0L && now - frameProcessingStartedMs > 3_500L) {
+                    isProcessingFrame.set(false)
+                } else {
+                    return
+                }
             }
 
             val fgPkg = LocateGoAccessibilityService.liveForegroundPackage
@@ -376,6 +415,7 @@ class ScreenOcrCaptureService : Service() {
             }
 
             isProcessingFrame.set(true)
+            frameProcessingStartedMs = now
             val inputImage = InputImage.fromBitmap(frameBitmap, 0)
             recognizer.process(inputImage)
                 .addOnSuccessListener { visionText ->
@@ -384,12 +424,16 @@ class ScreenOcrCaptureService : Service() {
                     } catch (e: Exception) {
                         Log.w(TAG, "OCR parse error: ${e.message}")
                     } finally {
-                        frameBitmap.recycle()
+                        if (!frameBitmap.isRecycled) frameBitmap.recycle()
                         isProcessingFrame.set(false)
                     }
                 }
                 .addOnFailureListener {
-                    frameBitmap.recycle()
+                    if (!frameBitmap.isRecycled) frameBitmap.recycle()
+                    isProcessingFrame.set(false)
+                }
+                .addOnCanceledListener {
+                    if (!frameBitmap.isRecycled) frameBitmap.recycle()
                     isProcessingFrame.set(false)
                 }
         } catch (_: Exception) {
@@ -994,15 +1038,117 @@ class ScreenOcrCaptureService : Service() {
         }
     }
 
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LocateGo::OcrWakeLock").apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L) // حتى 6 ساعات أثناء جلسة العمل
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        wakeLock = null
+    }
+
+    private fun registerScreenStateReceiver() {
+        if (screenStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        isScreenOff = true
+                        isProcessingFrame.set(false)
+                        if (isCapturing) {
+                            lastScanStatus = "screen_off"
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        isScreenOff = false
+                        isProcessingFrame.set(false)
+                        lastProcessedMs = 0L
+                        if (isCapturing) {
+                            lastScanStatus = "waiting_container"
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            screenStateReceiver = receiver
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        screenStateReceiver?.let { r ->
+            try { unregisterReceiver(r) } catch (_: Exception) {}
+        }
+        screenStateReceiver = null
+    }
+
+    private fun postRevokedAlertNotification() {
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_AUTO_REQUEST_OCR, true)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                2,
+                openIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val alert = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("توقفت قراءة الشاشة (OCR)")
+                .setContentText("أوقف النظام الجلسة بعد قفل الشاشة — اضغط هنا لإعادة التفعيل فوراً")
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.notify(ALERT_NOTIFICATION_ID, alert)
+        } catch (_: Exception) {}
+    }
+
+    private fun cancelRevokedAlert() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(ALERT_NOTIFICATION_ID)
+        } catch (_: Exception) {}
+    }
+
     private fun stopCapture() {
         isCapturing = false
+        isScreenOff = false
         isProcessingFrame.set(false)
         isGestureInFlight.set(false)
+        frameProcessingStartedMs = 0L
         cancelPendingTimeout()
         pendingConfirmKey = null
         pendingConfirmMeta = null
         swipeRetryCounts.clear()
-        lastScanStatus = "stopped"
+        if (lastScanStatus != "revoked" && lastScanStatus != "error") {
+            lastScanStatus = "stopped"
+        }
+
+        unregisterScreenStateReceiver()
+        releaseWakeLock()
 
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null

@@ -123,6 +123,11 @@ class MainActivity : AppCompatActivity() {
         // فحص وطلب الأذونات فقط بدون تشغيل أي خدمات خلفية إذا لم يكن مرخصاً
         checkAndRequestPermissions()
 
+        if (intent?.getBooleanExtra(ScreenOcrCaptureService.EXTRA_AUTO_REQUEST_OCR, false) == true && isVipLicensed()) {
+            intent.removeExtra(ScreenOcrCaptureService.EXTRA_AUTO_REQUEST_OCR)
+            window.decorView.postDelayed({ requestStartScreenOcr() }, 350L)
+        }
+
         // معالجة زر الرجوع في الأندرويد لتصفح الـ WebView بسلاسة
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -169,6 +174,15 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Exception) {}
         super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(ScreenOcrCaptureService.EXTRA_AUTO_REQUEST_OCR, false) && isVipLicensed()) {
+            intent.removeExtra(ScreenOcrCaptureService.EXTRA_AUTO_REQUEST_OCR)
+            window.decorView.postDelayed({ requestStartScreenOcr() }, 250L)
+        }
     }
 
     override fun onResume() {
